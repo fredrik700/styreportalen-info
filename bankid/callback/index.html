@@ -8,7 +8,12 @@
 </head>
 <body>
 <p>Logger inn …</p>
-<script>location.replace('/app/#/bankid?' + location.search.slice(1));</script>
-<noscript>Innloggingen krever JavaScript. <a href="/app/">Gå til Styrbord</a>.</noscript>
+<script>
+  // Sender brukeren tilbake dit innloggingen startet: testversjonen eller portalen. Andre adresser godtas ikke.
+  var retur = '/app/';
+  try { if (sessionStorage.getItem('bankid_retur') === '/portal/') retur = '/portal/'; } catch (e) {}
+  location.replace(retur + '#/bankid?' + location.search.slice(1));
+</script>
+<noscript>Innloggingen krever JavaScript. <a href="/">Gå til Styrbord</a>.</noscript>
 </body>
 </html>

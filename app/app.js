@@ -297,17 +297,21 @@ function minRolle(s) {
 }
 var chip = (tekst2, type = "ok") => `<span class="chip chip-${type}">${e(tekst2)}</span>`;
 var LOGO = `<svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M15.35 2.21L14.99 2.55L14.51 3.03L14.04 3.51L13.58 4L13.14 4.48L12.71 4.97L12.29 5.46L11.89 5.95L11.50 6.45L11.12 6.94L10.75 7.44L10.40 7.94L10.07 8.44L9.74 8.94L9.43 9.44L9.13 9.94L8.84 10.44L8.57 10.94L8.31 11.44L8.07 11.94L7.83 12.44L7.61 12.94L7.40 13.44L7.21 13.93L7.03 14.43L6.86 14.93L6.70 15.42L6.55 15.92L6.42 16.41L6.30 16.90L6.20 17.39L6.10 17.87L6.02 18.35L5.96 18.84L5.90 19.31L5.86 19.79L5.82 20.26L5.81 20.73L5.80 21.20L5.80 21.46L5.81 21.72L5.82 21.98L5.83 22.24L5.85 22.49L5.87 22.75L5.89 23L5.92 23.25L5.95 23.50L5.98 23.75L6.02 23.99L6.06 24.24L6.10 24.48L6.15 24.72L6.20 24.96L6.25 25.20L6.31 25.44L6.37 25.67L6.43 25.91L6.50 26.14L6.57 26.37L6.64 26.60L6.72 26.82L6.79 27.05L6.87 27.27L6.96 27.49L7.04 27.71L7.13 27.93L7.22 28.14L7.32 28.36L7.42 28.57L7.52 28.78L7.62 28.99L7.72 29.20L7.83 29.40L7.94 29.61L8.05 29.81L8.16 30.01L8.28 30.20L8.40 30.40L15.35 30.40L15.35 28L9.81 28L9.77 27.92L9.68 27.74L9.59 27.56L9.51 27.38L9.43 27.19L9.35 27.01L9.27 26.82L9.20 26.63L9.13 26.44L9.06 26.25L8.99 26.05L8.92 25.86L8.86 25.66L8.80 25.46L8.75 25.26L8.69 25.06L8.64 24.86L8.59 24.66L8.55 24.45L8.50 24.25L8.46 24.04L8.42 23.83L8.39 23.62L8.36 23.41L8.33 23.19L8.30 22.98L8.28 22.76L8.26 22.54L8.24 22.32L8.23 22.10L8.21 21.88L8.21 21.65L8.20 21.43L8.20 21.21L8.21 20.80L8.22 20.39L8.25 19.98L8.29 19.56L8.34 19.14L8.40 18.72L8.47 18.30L8.55 17.87L8.64 17.44L8.75 17L8.87 16.56L8.99 16.12L9.14 15.68L9.29 15.23L9.45 14.79L9.63 14.34L9.82 13.88L10.02 13.43L10.23 12.98L10.45 12.52L10.69 12.06L10.94 11.60L11.20 11.15L11.48 10.69L11.76 10.22L12.06 9.76L12.38 9.30L12.70 8.84L13.04 8.38L13.39 7.92L13.75 7.46L14.13 7L14.52 6.54L14.92 6.09L15.34 5.63L15.35 5.62Z" fill="#FFFFFF"></path><path d="M16.65 2.21L17.01 2.55L17.49 3.03L17.96 3.51L18.42 4L18.86 4.48L19.29 4.97L19.71 5.46L20.11 5.95L20.50 6.45L20.88 6.94L21.25 7.44L21.60 7.94L21.93 8.44L22.26 8.94L22.57 9.44L22.87 9.94L23.16 10.44L23.43 10.94L23.69 11.44L23.93 11.94L24.17 12.44L24.39 12.94L24.60 13.44L24.79 13.93L24.97 14.43L25.14 14.93L25.30 15.42L25.45 15.92L25.58 16.41L25.70 16.90L25.80 17.39L25.90 17.87L25.98 18.35L26.04 18.84L26.10 19.31L26.14 19.79L26.18 20.26L26.19 20.73L26.20 21.20L26.20 21.46L26.19 21.72L26.18 21.98L26.17 22.24L26.15 22.49L26.13 22.75L26.11 23L26.08 23.25L26.05 23.50L26.02 23.75L25.98 23.99L25.94 24.24L25.90 24.48L25.85 24.72L25.80 24.96L25.75 25.20L25.69 25.44L25.63 25.67L25.57 25.91L25.50 26.14L25.43 26.37L25.36 26.60L25.28 26.82L25.21 27.05L25.13 27.27L25.04 27.49L24.96 27.71L24.87 27.93L24.78 28.14L24.68 28.36L24.58 28.57L24.48 28.78L24.38 28.99L24.28 29.20L24.17 29.40L24.06 29.61L23.95 29.81L23.84 30.01L23.72 30.20L23.60 30.40L16.65 30.40Z" fill="#3CC48D"></path></svg>`;
-var testbanner = () => `<div class="testbanner" role="note"><strong>Testversjon.</strong> Oppdiktede selskaper og personer, unntatt registerdata for Noraq AS. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</div>`;
+var LIVE = false;
+var settLive = (pa) => {
+  LIVE = Boolean(pa);
+};
+var testbanner = () => LIVE ? `<div class="testbanner" role="note"><strong>Forh\xE5ndsversjon.</strong> Innlogging med BankIDs testmilj\xF8. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</div>` : `<div class="testbanner" role="note"><strong>Testversjon.</strong> Oppdiktede selskaper og personer, unntatt registerdata for Noraq AS. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</div>`;
 function loggInn(personer, { bankid: bankid2 = false, feil = null, ukjent = null } = {}) {
   return `${testbanner()}<div class="login">
 <div class="login-venstre"><a class="merke" href="#/">${LOGO}<span>styrbord</span></a>
 <p class="login-slagord">Du logger inn som deg. Selskapene dine f\xF8lger med.</p></div>
 <main class="login-hoyre"><div class="login-boks">
 <h1>Logg inn</h1>
-<p class="dempet">I den ferdige portalen logger du inn med BankID. I testversjonen velger du en testperson, og ser n\xF8yaktig det den personen har rett til \xE5 se.</p>
+${LIVE ? `<p class="dempet">Du logger inn med BankID. Selskapene der du har en rolle i Br\xF8nn\xF8ysundregistrene, f\xF8lger med.</p>` : `<p class="dempet">I den ferdige portalen logger du inn med BankID. I testversjonen velger du en testperson, og ser n\xF8yaktig det den personen har rett til \xE5 se.</p>`}
 ${feil ? `<p class="varsel-feil" role="alert">BankID-innloggingen ble ikke fullf\xF8rt: ${e(feil)}</p>` : ""}
 ${ukjent ? `<div class="varsel-info" role="status"><p><strong>Du er logget inn med test-BankID som ${e(ukjent.navn ?? "ukjent navn")}.</strong></p><p>Ingen av testselskapene har en person med dette navnet og denne f\xF8dselsdatoen, s\xE5 det er ingenting \xE5 vise. Velg en testperson under for \xE5 se portalen.</p></div>` : ""}
-${bankid2 ? `<p><button type="button" class="knapp primar" data-bankid>Logg inn med BankID (test)</button></p><p class="dempet liten">Bruker BankIDs testmilj\xF8 med testbrukere. Ekte BankID virker ikke her.</p><p class="dempet">Eller velg en testperson:</p>` : ""}
+${bankid2 ? `<p><button type="button" class="knapp primar" data-bankid>Logg inn med BankID (test)</button></p><p class="dempet liten">Bruker BankIDs testmilj\xF8 med testbrukere. Ekte BankID virker ikke her.</p>${personer.length ? `<p class="dempet">Eller velg en testperson:</p>` : ""}` : ""}
 <ul class="personer">${personer.map((p) => `<li><button type="button" class="person" data-logginn="${e(p.uid)}"><span class="person-navn">${e(p.navn)}</span><span class="person-om">${e(p.beskrivelse)}</span></button></li>`).join("")}</ul>
 </div></main></div>`;
 }
@@ -345,7 +349,7 @@ function statusForSelskap(s) {
   if (s.mangler > 0) return ["Mangler opplysninger", "venter"];
   return ["I orden", "ok"];
 }
-function mineSelskaper({ meg: meg2, selskaper, forslag }) {
+function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null }) {
   const klare = forslag.filter((f) => f.status !== "mangler_opplysninger" && f.kan_bekrefte);
   const overskrift = !selskaper.length ? "Du har ingen selskaper enn\xE5" : klare.length ? `${TALLORD[klare.length] ?? klare.length} forslag er ${klare.length === 1 ? "klart" : "klare"} til bekreftelse` : forslag.length ? "Ingenting er klart til bekreftelse enn\xE5" : "Alt er i orden";
   const liste = forslag.length ? `<div class="kort">${forslag.map((f) => {
@@ -364,6 +368,11 @@ function mineSelskaper({ meg: meg2, selskaper, forslag }) {
 <section><h1>${e(overskrift)}</h1>${liste}</section>
 ${(meg2.byra ?? []).map((b) => `<section class="banner"><div class="banner-tekst"><h2>${e(b.navn)}</h2><p>Du arbeider i byr\xE5et. Klientlisten viser alle klientene dere har fullmakt fra.</p></div><a class="knapp hvit" href="#/byra">\xC5pne klientlisten</a></section>`).join("")}
 <section><div class="seksjonstopp"><h2>Mine selskaper</h2></div>${selskaper.length ? tabell : tom}</section>
+${leggTil2 ? `<section><div class="seksjonstopp"><h2>Legg til selskap</h2></div><div class="kort">
+<p class="dempet">Skriv organisasjonsnummeret. Portalen henter selskapet og rollene fra Br\xF8nn\xF8ysundregistrene. Du f\xE5r tilgang hvis du st\xE5r med en rolle der.</p>
+${leggTil2.feil ? `<p class="varsel-feil" role="alert">${e(leggTil2.feil)}</p>` : ""}${leggTil2.melding ? `<p class="varsel-info" role="status">${e(leggTil2.melding)}</p>` : ""}
+<form data-skjema="legg-til-selskap" class="skjemarad"><label>Organisasjonsnummer <input name="orgnr" inputmode="numeric" autocomplete="off" required pattern="[0-9 ]{9,11}" placeholder="9 siffer"></label><button class="knapp primar" type="submit">Hent selskapet</button></form>
+</div></section>` : ""}
 </main>`;
 }
 function frister(o, iDag = /* @__PURE__ */ new Date()) {
@@ -791,6 +800,12 @@ ${rader.length ? `<div class="kort rull"><table class="t" style="min-width: 880p
 function ikkeBygget({ meg: meg2, o, aktiv }) {
   return `${testbanner()}${toppMeny(meg2, mitt(o), aktiv)}<main class="innhold"><div class="tittelrad"><div><h1>${e(aktiv)}</h1><p class="dempet">${e(o.navn)}</p></div></div>
 <div class="kort tomt"><p>Denne delen er tegnet i designet, men ikke bygget i testversjonen enn\xE5.</p><p><a href="#/selskap/${e(o.id)}">Tilbake til oversikten</a></p></div></main>`;
+}
+function ikkeKoblet({ navn, testId }) {
+  return `${testbanner()}${enkelTopp({ navn: navn ?? "" })}
+<main class="innhold smal"><section><h1>Du er logget inn</h1>
+<div class="kort"><p>Innloggingen med BankID gikk bra${navn ? `, ${e(navn)}` : ""}.</p>
+${testId ? `<p>Dette er en forh\xE5ndsversjon som bruker BankIDs testmilj\xF8. Der kan hvem som helst lage en testbruker, og derfor kobles en testinnlogging bare til selskaper n\xE5r den er godkjent av Styrbord.</p><p>Din test-ID: <strong>${e(testId)}</strong></p><p class="dempet">Send test-ID-en til den som har gitt deg tilgang, og logg inn p\xE5 nytt n\xE5r den er godkjent.</p>` : `<p>Portalen fikk ikke f\xF8dselsdato fra BankID, og kan derfor ikke finne rollene dine.</p>`}</div></section></main>`;
 }
 function ingenTilgang(meg2) {
   return `${testbanner()}${enkelTopp(meg2)}<main class="innhold smal"><section><h1>Du har ikke tilgang til dette selskapet</h1>
@@ -1578,6 +1593,79 @@ function person(krav) {
   };
 }
 
+// app/src/live.js
+var UNNTAK = { for_utbytte: { belop: "p_belop_per_aksje" }, gi_fullmakt: { orgnr: "p_byra_orgnr" } };
+var parametre = (navn, args = {}) => Object.fromEntries((RPC[navn]?.args ?? []).map((a) => [UNNTAK[navn]?.[a] ?? `p_${a}`, args[a] ?? null]));
+function lagLiveApp({ url, nokkel, hent = (...a) => fetch(...a), lager: lager2 = sessionStorage, opphav = location.origin }) {
+  const les = () => {
+    try {
+      return JSON.parse(lager2.getItem("okt") ?? "null");
+    } catch {
+      return null;
+    }
+  };
+  const skriv = (okt) => {
+    if (okt) lager2.setItem("okt", JSON.stringify(okt));
+    else lager2.removeItem("okt");
+  };
+  const hode = (token) => ({ apikey: nokkel, authorization: `Bearer ${token ?? nokkel}`, "content-type": "application/json" });
+  const feil = async (svar) => {
+    const k = await svar.json().catch(() => null);
+    return new Error(k?.feil ?? k?.message ?? k?.error_description ?? `Feil fra tjeneren (${svar.status})`);
+  };
+  async function forny() {
+    const okt = les();
+    if (!okt?.refresh_token) return null;
+    const svar = await hent(`${url}/auth/v1/token?grant_type=refresh_token`, { method: "POST", headers: hode(), body: JSON.stringify({ refresh_token: okt.refresh_token }) });
+    if (!svar.ok) {
+      skriv(null);
+      return null;
+    }
+    const ny = await svar.json();
+    const neste = { ...okt, access_token: ny.access_token, refresh_token: ny.refresh_token, expires_at: ny.expires_at };
+    skriv(neste);
+    return neste;
+  }
+  async function medOkt(kall) {
+    let okt = les();
+    if (!okt) throw new Error("Du er ikke innlogget");
+    if (okt.expires_at && okt.expires_at * 1e3 < Date.now() + 3e4) okt = await forny();
+    if (!okt) throw new Error("\xD8kten er utl\xF8pt. Logg inn p\xE5 nytt.");
+    let svar = await kall(okt.access_token);
+    if (svar.status === 401) {
+      okt = await forny();
+      if (!okt) throw new Error("\xD8kten er utl\xF8pt. Logg inn p\xE5 nytt.");
+      svar = await kall(okt.access_token);
+    }
+    if (!svar.ok) throw await feil(svar);
+    return svar.status === 204 ? null : svar.json();
+  }
+  const funksjon = (navn, kropp, token) => hent(`${url}/functions/v1/${navn}`, { method: "POST", headers: { ...hode(token), origin: opphav }, body: JSON.stringify(kropp) });
+  return {
+    live: true,
+    okt: les,
+    loggUt: () => skriv(null),
+    testpersoner: async () => [],
+    // Fullfører BankID-innloggingen på tjeneren og lagrer økten i denne fanen.
+    async loggInn({ kode, verifiserer, nonce, redirect }) {
+      const svar = await funksjon("bankid-innlogging", { kode, verifiserer, nonce, redirect });
+      if (!svar.ok) throw await feil(svar);
+      const okt = await svar.json();
+      skriv(okt);
+      return okt;
+    },
+    leggTilSelskap: (orgnr4) => medOkt((token) => funksjon("hent-selskap", { orgnr: orgnr4 }, token)),
+    som() {
+      return {
+        rpc: (navn, args = {}) => {
+          if (!RPC[navn]) return Promise.reject(new Error(`Ukjent kall: ${navn}`));
+          return medOkt((token) => hent(`${url}/rest/v1/rpc/${navn}`, { method: "POST", headers: hode(token), body: JSON.stringify(parametre(navn, args)) }));
+        }
+      };
+    }
+  };
+}
+
 // supabase/migrations/0001_grunnmodell.sql
 var grunnmodell_default = "-- Styreportalen.ai: grunnmodell og tilgangsregler\n-- Prinsipp: \xE5 se og \xE5 sende er to ulike rettigheter. Bare styreleder, daglig leder\n-- eller et byr\xE5 med signert fullmakt kan bekrefte en innsending, og rollene m\xE5 v\xE6re\n-- hentet fra Br\xF8nn\xF8ysund like f\xF8r bekreftelsen.\n\ncreate extension if not exists btree_gist;\n\ncreate type rolle_type as enum ('styreleder','daglig_leder','styremedlem','varamedlem','revisor','regnskapsforer');\ncreate type tilgang_niva as enum ('leser','signerer','administrator');\ncreate type tilgang_grunnlag as enum ('invitasjon','foresporsel');\ncreate type tilgang_status as enum ('venter','aktiv','avslatt','trukket');\ncreate type hendelse_type as enum ('stiftelse','overdragelse','kapitalforhoyelse','kapitalnedsettelse','splitt','utbytte');\ncreate type dokument_status as enum ('utkast','til_signering','signert','arkivert');\ncreate type forslag_type as enum ('aksjonaerregisteroppgave','registermelding','protokoll','arsregnskap');\ncreate type forslag_status as enum ('mangler_opplysninger','klar_til_kontroll','venter_pa_kunde','bekreftet','sendt','levert');\n\ncreate table person (\n  id uuid primary key default gen_random_uuid(),\n  auth_user_id uuid unique,\n  navn text not null,\n  fodselsdato date,\n  fnr_kryptert bytea,            -- f\xF8dselsnummer lagres aldri i klartekst\n  epost text,\n  mobil text,\n  opprettet timestamptz not null default now()\n);\n\ncreate table selskap (\n  id uuid primary key default gen_random_uuid(),\n  orgnr text not null unique check (orgnr ~ '^[0-9]{9}$'),\n  navn text not null,\n  aksjekapital numeric(16,2),\n  antall_aksjer bigint,\n  palydende numeric(16,4),\n  vedtektsdato date,\n  signaturbestemmelse text,\n  kreves_bekreftelser int not null default 1 check (kreves_bekreftelser between 1 and 5),\n  brreg_hentet timestamptz,       -- siste gang selskap og roller ble hentet fra Br\xF8nn\xF8ysund\n  opprettet timestamptz not null default now()\n);\n\ncreate table rolle (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  person_id uuid not null references person on delete cascade,\n  type rolle_type not null,\n  gyldig_fra date,\n  gyldig_til date,                -- settes n\xE5r rollen ikke lenger st\xE5r i registeret\n  unique (selskap_id, person_id, type)\n);\n\ncreate table tilgang (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  person_id uuid not null references person on delete cascade,\n  niva tilgang_niva not null default 'leser',\n  grunnlag tilgang_grunnlag not null,\n  status tilgang_status not null default 'venter',\n  godkjent_av uuid references person,\n  godkjent_tid timestamptz,\n  opprettet timestamptz not null default now(),\n  unique (selskap_id, person_id)\n);\n\ncreate table byra (\n  id uuid primary key default gen_random_uuid(),\n  orgnr text not null unique check (orgnr ~ '^[0-9]{9}$'),\n  navn text not null\n);\n\ncreate table byra_medarbeider (\n  byra_id uuid not null references byra on delete cascade,\n  person_id uuid not null references person on delete cascade,\n  primary key (byra_id, person_id)\n);\n\ncreate table fullmakt (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  byra_id uuid not null references byra on delete cascade,\n  omfang forslag_type[] not null check (cardinality(omfang) > 0),\n  signert_av uuid not null references person,\n  signert_tid timestamptz not null default now(),\n  gyldig_til date,\n  trukket_tid timestamptz\n);\n\ncreate table aksjeklasse (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  navn text not null default 'Ordin\xE6re aksjer',\n  unique (selskap_id, navn)\n);\n\ncreate table aksjonaer (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  person_id uuid references person,\n  eier_orgnr text check (eier_orgnr ~ '^[0-9]{9}$'),\n  navn text not null,\n  check (person_id is not null or eier_orgnr is not null)\n);\n\ncreate table aksjepost (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  klasse_id uuid not null references aksjeklasse on delete cascade,\n  aksjonaer_id uuid not null references aksjonaer on delete cascade,\n  fra_nr bigint not null check (fra_nr >= 1),\n  til_nr bigint not null,\n  ervervet date not null,\n  avhendet date,\n  check (til_nr >= fra_nr),\n  -- ett aksjenummer kan bare ha \xE9n eier om gangen\n  exclude using gist (klasse_id with =, int8range(fra_nr, til_nr, '[]') with &&) where (avhendet is null)\n);\n\ncreate table dokument (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  type text not null,\n  tittel text not null,\n  status dokument_status not null default 'utkast',\n  innhold text,\n  kravsjekk jsonb,\n  opprettet_av uuid references person,\n  opprettet timestamptz not null default now()\n);\n\ncreate table signatur (\n  id uuid primary key default gen_random_uuid(),\n  dokument_id uuid not null references dokument on delete cascade,\n  person_id uuid not null references person,\n  signert_tid timestamptz not null default now(),\n  metode text not null default 'bankid',\n  unique (dokument_id, person_id)\n);\n\ncreate table hendelse (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  type hendelse_type not null,\n  dato date not null,\n  data jsonb not null default '{}',\n  dokument_id uuid references dokument\n);\n\ncreate table forslag (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  type forslag_type not null,\n  periode text,\n  status forslag_status not null default 'klar_til_kontroll',\n  data jsonb not null default '{}',\n  frist date,\n  opprettet timestamptz not null default now()\n);\n\ncreate table bekreftelse (\n  id uuid primary key default gen_random_uuid(),\n  forslag_id uuid not null references forslag on delete cascade,\n  person_id uuid not null references person,\n  tid timestamptz not null default now(),\n  rolle_sjekket_tid timestamptz not null,\n  unique (forslag_id, person_id)\n);\n\ncreate table frist (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  type forslag_type not null,\n  dato date not null,\n  ansvarlig uuid references person,\n  stedfortreder uuid references person,\n  forhandsbekreftelse boolean not null default false,\n  levert_tid timestamptz\n);\n\ncreate table varsel (\n  id uuid primary key default gen_random_uuid(),\n  frist_id uuid not null references frist on delete cascade,\n  person_id uuid not null references person,\n  kanal text not null check (kanal in ('epost','sms')),\n  planlagt timestamptz not null,\n  sendt timestamptz\n);\n\ncreate table logg (\n  id bigint generated always as identity primary key,\n  selskap_id uuid references selskap on delete cascade,\n  person_id uuid references person,\n  handling text not null,\n  detaljer jsonb not null default '{}',\n  tid timestamptz not null default now()\n);\n\ncreate index on rolle (person_id) where gyldig_til is null;\ncreate index on tilgang (person_id) where status = 'aktiv';\ncreate index on aksjepost (selskap_id) where avhendet is null;\ncreate index on forslag (selskap_id, status);\ncreate index on frist (dato) where levert_tid is null;\n\n-- ---------- Hjelpefunksjoner ----------\n\ncreate function min_person_id() returns uuid\nlanguage sql stable security definer set search_path = public as $$\n  select id from person where auth_user_id = auth.uid()\n$$;\n\ncreate function er_admin(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select exists (\n    select 1 from rolle\n    where selskap_id = p_selskap and person_id = min_person_id()\n      and type in ('styreleder','daglig_leder') and gyldig_til is null)\n$$;\n\ncreate function har_fullmakt(p_selskap uuid, p_oppgave forslag_type default null) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select exists (\n    select 1 from fullmakt f\n    join byra_medarbeider m on m.byra_id = f.byra_id\n    where f.selskap_id = p_selskap and m.person_id = min_person_id()\n      and f.trukket_tid is null\n      and (f.gyldig_til is null or f.gyldig_til >= current_date)\n      and (p_oppgave is null or p_oppgave = any (f.omfang)))\n$$;\n\ncreate function har_tilgang(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select exists (select 1 from rolle where selskap_id = p_selskap and person_id = min_person_id() and gyldig_til is null)\n      or exists (select 1 from tilgang where selskap_id = p_selskap and person_id = min_person_id() and status = 'aktiv')\n      or har_fullmakt(p_selskap)\n$$;\n\ncreate function kan_redigere(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select er_admin(p_selskap) or har_fullmakt(p_selskap)\n$$;\n\ncreate function kan_sende(p_selskap uuid, p_oppgave forslag_type) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select er_admin(p_selskap) or har_fullmakt(p_selskap, p_oppgave)\n$$;\n\n-- ---------- Bekreftelse: siste kontroll f\xF8r noe kan sendes ----------\n\ncreate function bekreftelse_kontroll() returns trigger\nlanguage plpgsql security definer set search_path = public as $$\ndeclare\n  f forslag;\n  s selskap;\n  antall int;\nbegin\n  select * into f from forslag where id = new.forslag_id;\n  select * into s from selskap where id = f.selskap_id;\n  new.person_id := min_person_id();\n  if new.person_id is null then\n    raise exception 'Ikke innlogget';\n  end if;\n  if f.status not in ('klar_til_kontroll','venter_pa_kunde') then\n    raise exception 'Forslaget kan ikke bekreftes i status %', f.status;\n  end if;\n  if not kan_sende(f.selskap_id, f.type) then\n    raise exception 'Du har ikke myndighet til \xE5 bekrefte for %', s.navn;\n  end if;\n  if s.brreg_hentet is null or s.brreg_hentet < now() - interval '15 minutes' then\n    raise exception 'Roller m\xE5 hentes p\xE5 nytt fra Br\xF8nn\xF8ysund f\xF8r bekreftelse';\n  end if;\n  new.tid := now();\n  new.rolle_sjekket_tid := s.brreg_hentet;\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (f.selskap_id, new.person_id, 'bekreftet_forslag', jsonb_build_object('forslag', f.id, 'type', f.type, 'periode', f.periode));\n  select count(*) + 1 into antall from bekreftelse where forslag_id = f.id;\n  if antall >= s.kreves_bekreftelser then\n    update forslag set status = 'bekreftet' where id = f.id;\n  end if;\n  return new;\nend $$;\n\ncreate trigger bekreftelse_kontroll before insert on bekreftelse\nfor each row execute function bekreftelse_kontroll();\n\ncreate function logg_er_endelig() returns trigger language plpgsql as $$\nbegin raise exception 'Loggen kan ikke endres'; end $$;\ncreate trigger logg_er_endelig before update or delete on logg\nfor each row execute function logg_er_endelig();\n\n-- ---------- Radniv\xE5sikkerhet ----------\n\nalter table person enable row level security;\nalter table selskap enable row level security;\nalter table rolle enable row level security;\nalter table tilgang enable row level security;\nalter table byra enable row level security;\nalter table byra_medarbeider enable row level security;\nalter table fullmakt enable row level security;\nalter table aksjeklasse enable row level security;\nalter table aksjonaer enable row level security;\nalter table aksjepost enable row level security;\nalter table dokument enable row level security;\nalter table signatur enable row level security;\nalter table hendelse enable row level security;\nalter table forslag enable row level security;\nalter table bekreftelse enable row level security;\nalter table frist enable row level security;\nalter table varsel enable row level security;\nalter table logg enable row level security;\n\n-- Selskap, roller og register: lesing for dem med tilgang. Skriving skjer bare fra serveren (Br\xF8nn\xF8ysund-synk).\ncreate policy les on selskap for select to authenticated using (har_tilgang(id));\ncreate policy les on rolle for select to authenticated using (har_tilgang(selskap_id));\ncreate policy les on person for select to authenticated using (\n  auth_user_id = auth.uid()\n  or exists (select 1 from rolle r where r.person_id = person.id and har_tilgang(r.selskap_id)));\n\n-- Tilgang: alle kan be om tilgang for seg selv, bare administrator kan godkjenne.\ncreate policy les on tilgang for select to authenticated using (person_id = min_person_id() or er_admin(selskap_id));\ncreate policy be_om on tilgang for insert to authenticated with check (\n  person_id = min_person_id() and status = 'venter' and grunnlag = 'foresporsel' and niva = 'leser' and godkjent_av is null);\ncreate policy inviter on tilgang for insert to authenticated with check (er_admin(selskap_id) and grunnlag = 'invitasjon');\ncreate policy godkjenn on tilgang for update to authenticated using (er_admin(selskap_id)) with check (er_admin(selskap_id));\n\n-- Byr\xE5 og fullmakt: bare en med myndighet i selskapet kan gi eller trekke fullmakt.\ncreate policy les on byra for select to authenticated using (\n  exists (select 1 from byra_medarbeider m where m.byra_id = byra.id and m.person_id = min_person_id())\n  or exists (select 1 from fullmakt f where f.byra_id = byra.id and har_tilgang(f.selskap_id)));\ncreate policy les on byra_medarbeider for select to authenticated using (person_id = min_person_id());\ncreate policy les on fullmakt for select to authenticated using (\n  har_tilgang(selskap_id)\n  or exists (select 1 from byra_medarbeider m where m.byra_id = fullmakt.byra_id and m.person_id = min_person_id()));\ncreate policy gi on fullmakt for insert to authenticated with check (er_admin(selskap_id) and signert_av = min_person_id());\ncreate policy trekk on fullmakt for update to authenticated using (er_admin(selskap_id)) with check (er_admin(selskap_id));\n\n-- Selskapets innhold: lese med tilgang, endre med myndighet eller fullmakt.\ncreate policy les on aksjeklasse for select to authenticated using (har_tilgang(selskap_id));\ncreate policy endre on aksjeklasse for all to authenticated using (kan_redigere(selskap_id)) with check (kan_redigere(selskap_id));\ncreate policy les on aksjonaer for select to authenticated using (har_tilgang(selskap_id));\ncreate policy endre on aksjonaer for all to authenticated using (kan_redigere(selskap_id)) with check (kan_redigere(selskap_id));\ncreate policy les on aksjepost for select to authenticated using (har_tilgang(selskap_id));\ncreate policy endre on aksjepost for all to authenticated using (kan_redigere(selskap_id)) with check (kan_redigere(selskap_id));\ncreate policy les on hendelse for select to authenticated using (har_tilgang(selskap_id));\ncreate policy endre on hendelse for all to authenticated using (kan_redigere(selskap_id)) with check (kan_redigere(selskap_id));\ncreate policy les on dokument for select to authenticated using (har_tilgang(selskap_id));\ncreate policy endre on dokument for all to authenticated using (kan_redigere(selskap_id)) with check (kan_redigere(selskap_id));\ncreate policy les on forslag for select to authenticated using (har_tilgang(selskap_id));\ncreate policy endre on forslag for all to authenticated using (kan_redigere(selskap_id)) with check (kan_redigere(selskap_id));\ncreate policy les on frist for select to authenticated using (har_tilgang(selskap_id));\ncreate policy endre on frist for all to authenticated using (er_admin(selskap_id)) with check (er_admin(selskap_id));\ncreate policy les on varsel for select to authenticated using (person_id = min_person_id());\n\n-- Signatur: man signerer bare for seg selv, og bare med rolle i selskapet.\ncreate policy les on signatur for select to authenticated using (\n  exists (select 1 from dokument d where d.id = signatur.dokument_id and har_tilgang(d.selskap_id)));\ncreate policy signer on signatur for insert to authenticated with check (\n  person_id = min_person_id()\n  and exists (select 1 from dokument d join rolle r on r.selskap_id = d.selskap_id\n              where d.id = signatur.dokument_id and d.status = 'til_signering'\n                and r.person_id = min_person_id() and r.gyldig_til is null));\n\n-- Bekreftelse: bare den som kan sende. Triggeren gj\xF8r kontrollen en gang til.\ncreate policy les on bekreftelse for select to authenticated using (\n  exists (select 1 from forslag f where f.id = bekreftelse.forslag_id and har_tilgang(f.selskap_id)));\ncreate policy bekreft on bekreftelse for insert to authenticated with check (\n  exists (select 1 from forslag f where f.id = bekreftelse.forslag_id and kan_sende(f.selskap_id, f.type)));\n\n-- Logg: bare administrator kan lese. Ingen kan skrive direkte.\ncreate policy les on logg for select to authenticated using (er_admin(selskap_id));\n";
 
@@ -2039,6 +2127,9 @@ var roller_default = {
 
 // app/src/main.js
 var rot = document.getElementById("app");
+var LIVE2 = typeof __STYRBORD_LIVE__ !== "undefined" ? __STYRBORD_LIVE__ : null;
+settLive(LIVE2);
+var leggTil = { feil: null, melding: null };
 var app;
 var uid = null;
 var meg = null;
@@ -2052,8 +2143,9 @@ var gf = { felt: {}, res: null };
 var sign = { feil: null };
 var innlogging = { feil: null, ukjent: null };
 var BANKID = { domene: "noraq.test.idura.broker", klientId: "urn:my:application:identifier:274509" };
-var bankidPa = () => ["https://styrbord.app", "http://localhost:5173"].includes(location.origin);
+var bankidPa = () => Boolean(LIVE2) || ["https://styrbord.app", "http://localhost:5173"].includes(location.origin);
 var bankid = () => lagBankid({ ...BANKID, redirect: `${location.origin}/bankid/callback` });
+var RETUR = LIVE2 ? "/portal/" : "/app/";
 var lager = { les() {
   try {
     const v = sessionStorage.getItem("bankid");
@@ -2064,11 +2156,35 @@ var lager = { les() {
   }
 }, skriv(v) {
   sessionStorage.setItem("bankid", JSON.stringify(v));
+  sessionStorage.setItem("bankid_retur", RETUR);
 } };
+async function startLiveOkt() {
+  const okt = app.okt();
+  if (!okt) {
+    uid = null;
+    meg = null;
+    return;
+  }
+  uid = "live";
+  meg = await app.som(uid).rpc("meg").catch(() => null);
+}
 async function tilbakeFraBankid() {
   const sok = location.hash.split("?")[1] ?? "";
   const husk = lager.les();
   history.replaceState(null, "", location.pathname + "#/");
+  if (LIVE2) {
+    try {
+      const q = new URLSearchParams(sok);
+      if (q.get("error")) throw new Error(q.get("error_description") ?? q.get("error"));
+      if (!husk?.state || q.get("state") !== husk.state) throw new Error("Innloggingen h\xF8rer ikke til denne nettleser\xF8kten");
+      await app.loggInn({ kode: q.get("code"), verifiserer: husk.verifiserer, nonce: husk.nonce, redirect: `${location.origin}/bankid/callback` });
+      await startLiveOkt();
+      history.replaceState(null, "", location.pathname + "#/selskaper");
+    } catch (err) {
+      innlogging.feil = err?.message ?? String(err);
+    }
+    return;
+  }
   try {
     const p = await bankid().fullfor({ sok, husk });
     const funnet = await app.testFinnBruker(p.navn, p.fodselsdato);
@@ -2086,6 +2202,25 @@ var idag = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 async function start() {
+  if (LIVE2) {
+    app = lagLiveApp(LIVE2);
+    if (location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
+    else await startLiveOkt();
+    window.addEventListener("hashchange", () => {
+      send.avkrysset = [];
+      send.feil = null;
+      bokside.feil = bokside.melding = null;
+      frist.feil = null;
+      tilgang.feil = null;
+      sign.feil = null;
+      leggTil.feil = leggTil.melding = null;
+      tegn();
+    });
+    rot.addEventListener("click", klikk);
+    rot.addEventListener("submit", sendSkjema);
+    await tegn();
+    return;
+  }
   const pgUrl = new URL("./pglite/", document.baseURI);
   const { PGlite } = await import(
     /* @vite-ignore */
@@ -2134,6 +2269,7 @@ async function klikk(ev) {
     return;
   }
   if (ev.target.closest("[data-loggut]")) {
+    if (LIVE2) app.loggUt();
     uid = null;
     meg = null;
     Object.assign(byra, { filter: "alle", valgt: [], resultat: null });
@@ -2150,7 +2286,7 @@ async function klikk(ev) {
   }
   const bk = ev.target.closest("[data-bekreft]");
   if (bk && !bk.disabled) {
-    await app.testHentRegisterPaNytt();
+    if (!LIVE2) await app.testHentRegisterPaNytt();
     try {
       await app.som(uid).rpc("bekreft_forslag", { forslag: bk.dataset.bekreft, erklaringer: send.avkrysset });
       send.avkrysset = [];
@@ -2212,7 +2348,7 @@ async function klikk(ev) {
     return;
   }
   if (ev.target.closest("[data-godkjenn]") && byra.valgt.length) {
-    await app.testHentRegisterPaNytt();
+    if (!LIVE2) await app.testHentRegisterPaNytt();
     byra.resultat = await app.som(uid).rpc("byra_godkjenn", { forslag: byra.valgt });
     byra.valgt = [];
     await tegn(false);
@@ -2227,6 +2363,18 @@ async function sendSkjema(ev) {
   const bruker = app.som(uid);
   send.feil = bokside.feil = bokside.melding = null;
   tilgang.feil = null;
+  if (skjema.dataset.skjema === "legg-til-selskap") {
+    leggTil.feil = leggTil.melding = null;
+    try {
+      const r = await app.leggTilSelskap(f.orgnr);
+      meg = await app.som(uid).rpc("meg").catch(() => meg);
+      leggTil.melding = r.har_rolle ? `${r.navn} er lagt til.` : `${r.navn} er hentet, men du st\xE5r ikke med en rolle i selskapet i Br\xF8nn\xF8ysundregistrene. Du har derfor ikke tilgang.`;
+    } catch (err) {
+      leggTil.feil = err?.message ?? String(err);
+    }
+    await tegn(false);
+    return;
+  }
   if (["lagre-dokument", "send-signering", "signer"].includes(skjema.dataset.skjema)) {
     try {
       sign.feil = null;
@@ -2287,6 +2435,16 @@ async function sendSkjema(ev) {
 async function tegn(tilTopp = true) {
   try {
     const sti = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+    if (LIVE2 && uid && !meg) {
+      const o = app.okt();
+      rot.innerHTML = ikkeKoblet({ navn: o?.navn, testId: o?.test_id });
+      document.title = "Logget inn \u2013 Styrbord";
+      return;
+    }
+    if (LIVE2 && uid && !sti.length) {
+      location.hash = "#/selskaper";
+      return;
+    }
     if (!uid || !sti.length) {
       rot.innerHTML = loggInn(await app.testpersoner(), { bankid: bankidPa(), ...innlogging });
       document.title = "Logg inn \u2013 Styrbord";
@@ -2322,7 +2480,7 @@ async function tegn(tilTopp = true) {
     } else {
       const [selskaper, forslag] = [await bruker.rpc("mine_selskaper"), await bruker.rpc("mine_forslag")];
       document.title = "Mine selskaper \u2013 Styrbord";
-      rot.innerHTML = mineSelskaper({ meg, selskaper, forslag });
+      rot.innerHTML = mineSelskaper({ meg, selskaper, forslag, leggTil: LIVE2 ? leggTil : null });
     }
     if (tilTopp === true) window.scrollTo(0, 0);
   } catch (err) {

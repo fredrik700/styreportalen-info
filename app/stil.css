@@ -120,3 +120,6 @@ p.kort.resultat { margin-bottom: 16px; }
 .avkryss { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; min-height: 44px; } .avkryss input { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: #1A3A6B; }
 .varsel-feil { background: #F6E1DD; color: #8C1D10; border-radius: 4px; padding: 12px 16px; margin: 0 0 16px; }
 .varsel-info { background: #F6ECD4; color: #5C4300; border-radius: 4px; padding: 12px 16px; margin: 0 0 16px; } .varsel-info p { margin: 0 0 6px; color: inherit; } .varsel-info p:last-child { margin: 0; }
+.skjemarad { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-top: 12px; }
+.skjemarad label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; flex: 1 1 220px; }
+.skjemarad input { min-height: 46px; border: 1px solid #D2D2CC; border-radius: 4px; padding: 0 12px; font: inherit; }
