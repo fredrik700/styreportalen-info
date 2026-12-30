@@ -296,7 +296,7 @@ function minRolle(s) {
   return "";
 }
 var chip = (tekst2, type = "ok") => `<span class="chip chip-${type}">${e(tekst2)}</span>`;
-var LOGO = `<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="6" fill="#FFFFFF"></rect><path d="M6 20h16" stroke="#0E1B2C" stroke-width="2" stroke-linecap="round"></path><path d="M7 16c3-9 6-9 5-3s3 4 4 1 2 1 5 0" fill="none" stroke="#1A3A6B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
+var LOGO = `<svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.2C9.9 8.9 7.1 15.2 7.1 21c0 3.2 1 6 2.4 7.9H16" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"></path><path d="M16 2.1c6.6 6 9.9 12.8 9.9 18.9 0 3.6-1.1 6.7-2.8 9H16z" fill="#3CC48D"></path></svg>`;
 var testbanner = () => `<div class="testbanner" role="note"><strong>Testversjon.</strong> Oppdiktede selskaper og personer, unntatt registerdata for Noraq AS. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</div>`;
 function loggInn(personer, { bankid: bankid2 = false, feil = null, ukjent = null } = {}) {
   return `${testbanner()}<div class="login">

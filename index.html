@@ -3,47 +3,195 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Styrbord</title>
+<title>Styrbord – selskapet i orden, du bare bekrefter</title>
+<meta name="description" content="Styrbord fører aksjeeierboken, fyller ut aksjonærregisteroppgaven, skriver protokollene og passer fristene for aksjeselskap. Du ser over og bekrefter.">
+<link rel="icon" type="image/svg+xml" href="ikon.svg">
 <style>
-  :root { --blekk: #0E1B2C; --aksent: #1A3A6B; --bg: #F4F4F1; --linje: #D2D2CC; --gra: #3C4047; }
+  @font-face { font-family: "Schibsted Grotesk"; src: url("fonts/schibsted-grotesk-latin-wght-normal.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+  :root { --blekk: #0E1B2C; --aksent: #1A3A6B; --gronn: #1E7B55; --lysgronn: #3CC48D; --bg: #F4F4F1; --hvit: #FFFFFF; --linje: #D2D2CC; --gra: #3C4047; --dempet: #5A5E66; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--blekk); font: 18px/1.6 "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { background: var(--blekk); color: #fff; }
-  header div, main, footer { max-width: 720px; margin: 0 auto; padding: 0 24px; }
-  header div { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between; padding-top: 18px; padding-bottom: 18px; }
-  header strong { font-size: 20px; }
-  header a { color: #fff; }
-  nav { display: flex; gap: 20px; }
-  main { padding-top: 48px; padding-bottom: 48px; }
-  h1 { font-size: clamp(30px, 6vw, 42px); line-height: 1.15; margin: 0 0 20px; text-wrap: balance; }
-  h2 { font-size: 22px; margin: 40px 0 8px; }
-  p, ul { margin: 0 0 16px; color: var(--gra); }
-  ul { padding-left: 22px; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body { margin: 0; background: var(--bg); color: var(--blekk); font: 18px/1.55 "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  .inn { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
   a { color: var(--aksent); text-underline-offset: 3px; }
-  a:focus-visible { outline: 3px solid var(--aksent); outline-offset: 3px; }
-  header a:focus-visible { outline-color: #fff; }
-  .merk { background: #fff; border: 1px solid var(--linje); border-radius: 8px; padding: 16px 20px; color: var(--blekk); }
-  footer { border-top: 1px solid var(--linje); padding-top: 24px; padding-bottom: 40px; font-size: 16px; color: var(--gra); }
+  a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--lysgronn); outline-offset: 3px; }
+  h1, h2, h3 { line-height: 1.12; margin: 0; letter-spacing: -0.015em; text-wrap: balance; }
+  h1 { font-size: clamp(38px, 6.2vw, 68px); font-weight: 800; }
+  h2 { font-size: clamp(28px, 4vw, 42px); font-weight: 750; }
+  h3 { font-size: 21px; font-weight: 700; letter-spacing: 0; }
+  p { margin: 0 0 16px; }
+  .dempet { color: var(--dempet); } .liten { font-size: 15px; }
+
+  .topp { background: var(--blekk); color: #fff; }
+  .topp .inn { display: flex; align-items: center; justify-content: space-between; gap: 16px 28px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 18px; }
+  .merke { display: inline-flex; align-items: center; gap: 10px; color: #fff; font-weight: 750; font-size: 22px; text-decoration: none; letter-spacing: -0.01em; }
+  nav { display: flex; gap: 6px 26px; flex-wrap: wrap; align-items: center; }
+  nav a { color: #fff; text-decoration: none; font-size: 16px; padding: 6px 0; }
+  nav a:hover { text-decoration: underline; }
+
+  .knapp { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 26px; border-radius: 6px; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; border: 2px solid transparent; }
+  .knapp.gronn { background: var(--lysgronn); color: var(--blekk); } .knapp.gronn:hover { background: #5BD3A3; }
+  .knapp.kant { border-color: rgba(255,255,255,.55); color: #fff; } .knapp.kant:hover { border-color: #fff; }
+  .knapp.mork { background: var(--blekk); color: #fff; } .knapp.mork:hover { background: var(--aksent); }
+  .knapp.liten { min-height: 40px; padding: 0 16px; font-size: 16px; }
+  .knapp[disabled] { opacity: .6; cursor: default; }
+
+  .helt { background: var(--blekk); color: #fff; padding: 56px 0 0; overflow: hidden; }
+  .helt p.ingress { font-size: clamp(19px, 2.2vw, 23px); max-width: 34em; color: #DADDE3; margin: 22px 0 30px; }
+  .helt .valg { display: flex; gap: 14px; flex-wrap: wrap; }
+  .helt .under { margin-top: 18px; font-size: 15px; color: #B9BEC8; }
+  .skjerm { margin-top: 52px; border-radius: 12px 12px 0 0; border: 1px solid rgba(255,255,255,.18); border-bottom: 0; overflow: hidden; background: var(--bg); box-shadow: 0 -20px 60px rgba(0,0,0,.35); }
+  .skjerm img { display: block; width: 100%; height: auto; }
+
+  section { padding: 80px 0; }
+  .lys { background: var(--hvit); }
+  .seksjonstopp { max-width: 40em; margin-bottom: 40px; }
+  .seksjonstopp p:not(.oye) { font-size: 20px; color: var(--gra); margin-top: 14px; }
+  .oye { font-size: 15px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--gronn); margin-bottom: 12px; }
+
+  .tre { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .steg { border-top: 3px solid var(--blekk); padding-top: 18px; }
+  .steg .nr { font-weight: 800; font-size: 15px; color: var(--gronn); letter-spacing: .08em; }
+  .steg p { color: var(--gra); margin: 8px 0 0; }
+
+  .kort { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .kort article { background: var(--hvit); border: 1px solid var(--linje); border-radius: 10px; padding: 26px 26px 22px; display: flex; flex-direction: column; }
+  .lys .kort article { background: var(--bg); }
+  .kort ul { margin: 12px 0 18px; padding-left: 20px; color: var(--gra); }
+  .kort li { margin-bottom: 6px; }
+  .status { margin-top: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { font-size: 14px; font-weight: 650; padding: 4px 10px; border-radius: 99px; }
+  .chip.na { background: #DDF1E7; color: #0F4F36; } .chip.kommer { background: #F6ECD4; color: #5C4300; }
+
+  .to { display: grid; gap: 40px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: center; }
+  .to img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--linje); display: block; }
+  .punkt { list-style: none; padding: 0; margin: 20px 0 0; }
+  .punkt li { padding: 12px 0 12px 34px; border-top: 1px solid var(--linje); position: relative; color: var(--gra); }
+  .punkt li::before { content: "✓"; position: absolute; left: 4px; top: 12px; color: var(--gronn); font-weight: 800; }
+
+  .sjekkboks { background: var(--blekk); color: #fff; border-radius: 14px; padding: clamp(26px, 5vw, 48px); display: grid; gap: 32px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .sjekkboks p { color: #DADDE3; }
+  .sjekkboks form { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
+  .sjekkboks label { display: block; font-weight: 650; margin-bottom: 6px; width: 100%; }
+  .sjekkboks input { flex: 1 1 200px; min-height: 52px; border-radius: 6px; border: 2px solid transparent; padding: 0 16px; font: inherit; font-size: 20px; letter-spacing: .04em; }
+  #helsesjekk-resultat { background: var(--hvit); color: var(--blekk); border-radius: 10px; padding: 22px 24px; min-height: 180px; }
+  #helsesjekk-resultat p { color: var(--gra); } #helsesjekk-resultat .dempet { color: var(--dempet); }
+  .sjekk { list-style: none; margin: 14px 0; padding: 0; }
+  .sjekk li { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid #E4E4DF; color: var(--gra); }
+  .sjekk strong { color: var(--blekk); }
+  .merke-ok, .merke-folg { flex: 0 0 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; margin-top: 2px; }
+  .merke-ok { background: #DDF1E7; color: #0F4F36; } .merke-folg { background: #F6ECD4; color: #5C4300; }
+  .varsel { background: #F6E1DD; color: #8C1D10 !important; border-radius: 6px; padding: 10px 14px; }
+
+  .priser { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .pris { background: var(--hvit); border: 1px solid var(--linje); border-radius: 10px; padding: 28px; }
+  .pris.fremhev { border: 2px solid var(--blekk); }
+  .pris .tall { font-size: 46px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; margin: 16px 0 4px; }
+  .pris .enhet { color: var(--dempet); }
+  .pris ul { padding-left: 20px; color: var(--gra); margin: 18px 0 0; } .pris li { margin-bottom: 6px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 16px; font-size: 16px; }
+  td { padding: 7px 0; border-top: 1px solid #E4E4DF; } td:last-child { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .statusliste { display: grid; gap: 28px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .statusliste ul { padding-left: 20px; color: var(--gra); margin: 12px 0 0; } .statusliste li { margin-bottom: 8px; }
+
+  .slutt { background: var(--blekk); color: #fff; text-align: center; }
+  .slutt p { color: #DADDE3; font-size: 20px; max-width: 32em; margin: 16px auto 28px; }
+  .slutt .valg { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  footer { background: var(--blekk); color: #B9BEC8; border-top: 1px solid rgba(255,255,255,.15); font-size: 15px; }
+  footer .inn { display: flex; gap: 10px 28px; flex-wrap: wrap; justify-content: space-between; padding-top: 22px; padding-bottom: 30px; }
+  footer a { color: #fff; }
 </style>
 </head>
 <body>
-<header><div><strong>Styrbord</strong><nav aria-label="Sider"><a href="./">Om tjenesten</a><a href="support.html">Support</a></nav></div></header>
+<header class="topp"><div class="inn">
+  <a class="merke" href="./"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.2C9.9 8.9 7.1 15.2 7.1 21c0 3.2 1 6 2.4 7.9H16" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"></path><path d="M16 2.1c6.6 6 9.9 12.8 9.9 18.9 0 3.6-1.1 6.7-2.8 9H16z" fill="#3CC48D"></path></svg>styrbord</a>
+  <nav aria-label="Hovedmeny"><a href="#innhold">Innhold</a><a href="#byra">For byrå</a><a href="#pris">Pris</a><a href="#helsesjekk">Helsesjekk</a><a class="knapp gronn liten" href="app/">Prøv testversjonen</a></nav>
+</div></header>
+
 <main>
-<h1>Selskapsadministrasjon for aksjeselskap</h1>
-<p>Styrbord samler aksjeeierbok, protokoller, signering og innsending til Brønnøysundregistrene og Skatteetaten på ett sted. Tjenesten er laget for styrer og eiere, og for regnskapsbyrå og revisorer som følger opp mange selskaper.</p>
-<p class="merk">Styrbord er under utvikling og er ikke åpnet for kunder ennå.</p>
-<h2>Integrasjon med PowerOffice Go</h2>
-<p>Vi bygger en integrasjon mot PowerOffice Go. Den skal:</p>
-<ul>
-<li>lese byråets klientliste og frister</li>
-<li>lese selskapsopplysninger, kontaktpersoner, balanse og hovedbok</li>
-<li>laste opp signerte dokumenter til klientens dokumentsenter</li>
-</ul>
-<p>Integrasjonen bokfører ikke og endrer ikke regnskapsdata.</p>
-<h2>Leverandør</h2>
-<p>Styrbord utvikles og leveres av Noraq AS.</p>
+<div class="helt"><div class="inn">
+  <h1>Selskapet i orden.<br>Du bare bekrefter.</h1>
+  <p class="ingress">Styrbord fører aksjeeierboken, fyller ut aksjonærregisteroppgaven, skriver protokollene og passer fristene for aksjeselskapet ditt. Du ser over og bekrefter.</p>
+  <div class="valg"><a class="knapp gronn" href="#helsesjekk">Sjekk selskapet ditt gratis</a><a class="knapp kant" href="app/">Prøv testversjonen</a></div>
+  <p class="under">Fra 39 kr per bruker per måned. Én innlogging for alle selskapene dine.</p>
+  <div class="skjerm"><img src="skjerm-selskap.jpg" width="1600" height="972" alt="Skjermbilde fra Styrbord: aksjonærregisteroppgaven for 2026 er fylt ut fra aksjeeierboken og står klar til bekreftelse."></div>
+</div></div>
+
+<section class="lys"><div class="inn">
+  <div class="seksjonstopp"><p class="oye">Slik virker det</p><h2>Portalen gjør jobben. Du tar avgjørelsen.</h2></div>
+  <div class="tre">
+    <div class="steg"><span class="nr">1</span><h3>Selskapene dine følger med</h3><p>Rollene hentes fra Brønnøysundregistrene. Er du styreleder eller daglig leder, har du rettighetene med en gang.</p></div>
+    <div class="steg"><span class="nr">2</span><h3>Styrbord fyller ut</h3><p>Oppgaver, innkallinger og protokoller lages fra aksjeeierboken og registerdata. Det som mangler, står tydelig merket.</p></div>
+    <div class="steg"><span class="nr">3</span><h3>Du bekrefter</h3><p>Du ser hva som sendes og hva portalen har kontrollert. Bare den som har myndighet i selskapet, kan bekrefte.</p></div>
+  </div>
+</div></section>
+
+<section id="innhold"><div class="inn">
+  <div class="seksjonstopp"><p class="oye">Innhold</p><h2>Alt selskapet må ha orden på, på ett sted</h2><p>Merkelappene viser hva du kan prøve i testversjonen i dag, og hva som kommer.</p></div>
+  <div class="kort">
+    <article><h3>Aksjeeierbok med aksjenummer</h3><ul><li>Hver aksje har nummer og eier</li><li>Overdragelser, kapitalforhøyelser og utbytte føres som hendelser</li><li>Se boken slik den var på en hvilken som helst dato</li><li>Avvik mot Foretaksregisteret vises</li></ul><div class="status"><span class="chip na">I testversjonen</span></div></article>
+    <article><h3>Aksjonærregisteroppgaven</h3><ul><li>Fylles ut fra aksjeeierboken</li><li>Beholdning 1. januar og 31. desember per aksjonær</li><li>Portalens kontroller står ved siden av tallene</li><li>Du krysser av og bekrefter</li></ul><div class="status"><span class="chip na">Utfylling i testversjonen</span><span class="chip kommer">Innsending kommer</span></div></article>
+    <article><h3>Fristvakt</h3><ul><li>Aksjonærregisteroppgaven, generalforsamling og årsregnskap</li><li>Styrer mot siste virkedag før fristen</li><li>Varslingsplan som trappes opp mot fristen</li><li>Stedfortreder når den ansvarlige ikke svarer</li></ul><div class="status"><span class="chip na">Frister i testversjonen</span><span class="chip kommer">Varsler på e-post og SMS kommer</span></div></article>
+    <article><h3>Møter og protokoller</h3><ul><li>Innkalling og protokoll til ordinær generalforsamling</li><li>Protokoll for kapitalforhøyelse</li><li>Kravsjekk viser hva som er oppfylt og hva som mangler</li><li>Meldefrister regnes ut</li></ul><div class="status"><span class="chip na">I testversjonen</span></div></article>
+    <article><h3>Signering</h3><ul><li>Teksten låses når dokumentet sendes til signering</li><li>Hver signatur er knyttet til dokumentets fingeravtrykk</li><li>Bare personer med rolle i selskapet kan signere</li><li>Alt loggføres</li></ul><div class="status"><span class="chip na">Signeringsløp i testversjonen</span><span class="chip kommer">BankID-signering kommer</span></div></article>
+    <article><h3>Tilgang som følger rollene</h3><ul><li>Styreleder og daglig leder er administratorer</li><li>Styremedlemmer ser og signerer</li><li>Den som fratrer, mister tilgangen</li><li>Fullmakt til regnskapsbyrå gis og trekkes av selskapet</li></ul><div class="status"><span class="chip na">I testversjonen</span><span class="chip kommer">BankID-innlogging er under test</span></div></article>
+  </div>
+</div></section>
+
+<section class="lys"><div class="inn to">
+  <div><p class="oye">Aksjeeierboken</p><h2>Boken er kilden. Resten følger av den.</h2>
+    <ul class="punkt"><li>Fører du en overdragelse, oppdateres forslaget til aksjonærregisteroppgaven av seg selv.</li><li>Innkalling og protokoll henter aksjeeiere, aksjetall og roller derfra.</li><li>Mangler en opplysning, sier portalen hvilken, og hvem den gjelder.</li></ul></div>
+  <img src="skjerm-bok.jpg" width="1600" height="972" loading="lazy" alt="Skjermbilde fra Styrbord: aksjeeierboken med aksjonærer, aksjenummer, andel og historikk.">
+</div></section>
+
+<section id="byra"><div class="inn">
+  <div class="seksjonstopp"><p class="oye">For regnskapsbyrå og revisor</p><h2>Hele klientlisten i ett bilde</h2><p>Byrået forbereder og kontrollerer. Klienten bekrefter selv, eller gir byrået fullmakt til å bekrefte.</p></div>
+  <div class="tre">
+    <div class="steg"><h3>Klientliste per oppgave</h3><p>Se hvem som venter på deg, hvem som venter på kunden, og hva som er levert.</p></div>
+    <div class="steg"><h3>Samlet godkjenning</h3><p>Kryss av det som er kontrollert, og godkjenn mange klienter i én operasjon.</p></div>
+    <div class="steg"><h3>Fullmakter med grenser</h3><p>Fullmakten gjelder bestemte oppgaver. Den kan ikke utvides i ettertid, og den kan trekkes når som helst.</p></div>
+  </div>
+</div></section>
+
+<section id="helsesjekk" class="lys"><div class="inn">
+  <div class="sjekkboks">
+    <div><p class="oye" style="color: var(--lysgronn)">Gratis helsesjekk</p><h2>Hvordan står det til med selskapet ditt?</h2>
+      <p style="margin-top:14px">Skriv inn organisasjonsnummeret. Vi sjekker ledelse, årsregnskap, revisor og de neste fristene mot åpne data fra Brønnøysundregistrene. Ingenting lagres.</p>
+      <form id="helsesjekk-skjema"><label for="orgnr">Organisasjonsnummer</label><input id="orgnr" name="orgnr" inputmode="numeric" autocomplete="off" placeholder="9 siffer" required pattern="[0-9 ]{9,11}"><button class="knapp gronn" type="submit">Sjekk</button></form></div>
+    <div id="helsesjekk-resultat" aria-live="polite"><p class="dempet">Resultatet vises her.</p></div>
+  </div>
+</div></section>
+
+<section id="pris"><div class="inn">
+  <div class="seksjonstopp"><p class="oye">Pris</p><h2>Én pris. Alt innhold.</h2><p>Betaler du for et år om gangen, får du to måneder gratis.</p></div>
+  <div class="priser">
+    <div class="pris fremhev"><h3>Selskap</h3><p class="tall">39 kr</p><p class="enhet">per bruker per måned</p><ul><li>Alt innhold i portalen</li><li>Så mange selskaper du vil per bruker</li><li>390 kr per bruker ved årlig betaling</li></ul></div>
+    <div class="pris"><h3>Regnskapsbyrå</h3><p class="tall">fra 39 kr</p><p class="enhet">per klientselskap per måned</p>
+      <table><tr><td>1–24 klienter</td><td>79 kr</td></tr><tr><td>25–99 klienter</td><td>59 kr</td></tr><tr><td>100–499 klienter</td><td>49 kr</td></tr><tr><td>500 eller flere</td><td>39 kr</td></tr></table>
+      <p class="dempet liten" style="margin:14px 0 0">Byråets medarbeidere og klientens brukere er inkludert. Minimum 10 klienter.</p></div>
+    <div class="pris"><h3>Revisor</h3><p class="tall">0 kr</p><p class="enhet">for sakene klienten inviterer deg til</p><ul><li>Les og signer det du er invitert til</li><li>Vil du administrere klienter selv, gjelder byråprisen</li></ul></div>
+  </div>
+  <p class="dempet liten" style="margin-top:18px">Prisene er uten merverdiavgift. Styrbord er ikke åpnet for betalende kunder ennå.</p>
+</div></section>
+
+<section class="lys"><div class="inn">
+  <div class="seksjonstopp"><p class="oye">Status</p><h2>Ærlig om hvor vi er</h2><p>Styrbord er under utvikling. Testversjonen er åpen for alle, med oppdiktede selskaper.</p></div>
+  <div class="statusliste">
+    <div><h3>Virker i testversjonen</h3><ul><li>Aksjeeierbok, føringer og historikk</li><li>Forslag til aksjonærregisteroppgaven og bekreftelse</li><li>Frister og varslingsplan</li><li>Innkalling, protokoll og kravsjekk</li><li>Signeringsløp og fullmakter</li><li>Klientliste for byrå</li></ul></div>
+    <div><h3>Kommer</h3><ul><li>Innsending til Skatteetaten og Brønnøysundregistrene. Det krever godkjenning som systemleverandør.</li><li>Innlogging og signering med BankID for alle</li><li>Varsler på e-post og SMS</li><li>Juridisk kvalitetssikring av dokumenttekstene</li></ul></div>
+  </div>
+</div></section>
+
+<section class="slutt"><div class="inn">
+  <h2>Se det selv</h2>
+  <p>Testversjonen kjører i nettleseren din. Velg en testperson, og se nøyaktig det den personen har rett til å se.</p>
+  <div class="valg"><a class="knapp gronn" href="app/">Prøv testversjonen</a><a class="knapp kant" href="mailto:fredrik@noraq.no?subject=Styrbord">Meld interesse</a></div>
+</div></section>
 </main>
-<footer>Noraq AS, org.nr. 931 347 837. <a href="mailto:fredrik@noraq.no">fredrik@noraq.no</a></footer>
+
+<footer><div class="inn"><span>Styrbord utvikles og leveres av Noraq AS, org.nr. 931 347 837.</span><span><a href="support.html">Support</a> · <a href="mailto:fredrik@noraq.no">fredrik@noraq.no</a></span></div></footer>
+<script type="module" src="helsesjekk.js"></script>
 </body>
 </html>
