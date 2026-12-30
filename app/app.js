@@ -18,7 +18,9 @@ var RPC = {
   trekk_fullmakt: { sql: "select trekk_fullmakt($1::uuid) as v", verdi: true, args: ["fullmakt"] },
   selskap_dokumenter: { sql: "select selskap_dokumenter($1::uuid) as v", verdi: true, args: ["selskap"] },
   dokument_detalj: { sql: "select dokument_detalj($1::uuid) as v", verdi: true, args: ["dokument"] },
-  lag_dokument: { sql: "select lag_dokument($1::uuid, $2, $3, $4) as v", verdi: true, args: ["selskap", "type", "tittel", "innhold"] },
+  lag_dokument: { sql: "select lag_dokument($1::uuid, $2, $3, $4, $5::dokument_organ, $6::date) as v", verdi: true, args: ["selskap", "type", "tittel", "innhold", "organ", "motedato"] },
+  selskap_arkiv: { sql: "select selskap_arkiv($1::uuid) as v", verdi: true, args: ["selskap"] },
+  arkiv_dokument: { sql: "select arkiv_dokument($1::uuid) as v", verdi: true, args: ["dokument"] },
   send_til_signering: { sql: "select send_til_signering($1::uuid, $2::uuid[]) as v", verdi: true, args: ["dokument", "personer"] },
   signer_dokument: { sql: "select signer_dokument($1::uuid, $2) as v", verdi: true, args: ["dokument", "sha256"] },
   trekk_signering: { sql: "select trekk_signering($1::uuid) as v", verdi: true, args: ["dokument"] },
@@ -274,6 +276,53 @@ async function leggInnTestdata(db, { noraqEnhet, noraqRoller }) {
   await db.query(`update forslag set status = 'levert' where selskap_id = $1`, [lie]);
   return { noraq, fjordlys, nordvik, holding, kaikanten, bryggekanten, lie, byra: byra2 };
 }
+var EVA = { navn: "Eva Strand", fodselsdato: "1975-10-08" };
+async function leggInnArkivdata(db, { fjordlys }) {
+  const en = async (sql, params) => (await db.query(sql, params)).rows[0];
+  const j = (v) => JSON.stringify(v);
+  BRUKER.eva = U(6);
+  await db.query("select aksje_overdragelse($1, 13, 15, $2::jsonb, $3, $4::jsonb)", [fjordlys, j(EVA), "2023-04-01", j({ vederlag: 45e3 })]);
+  const eva = (await en("select knytt_innlogget($1, $2, $3) as id", [BRUKER.eva, EVA.navn, EVA.fodselsdato])).id;
+  await db.query(`update person set fnr_kryptert = '\\x00' where id = $1`, [eva]);
+  await db.query(`update aksjonaer set adresse = 'Strandveien 4', postnr = '8800', poststed = 'Sandnessj\xF8en' where selskap_id = $1 and person_id = $2`, [fjordlys, eva]);
+  await db.query("select lag_aksjonaeroppgave($1, 2026)", [fjordlys]);
+  if ((await en(`select to_regclass('testperson') as t`)).t) await db.query("insert into testperson values ($1, $2, 5)", [eva, "Aksjon\xE6r i Fjordlys Eiendom AS, ingen rolle"]);
+  const pid = async (navn) => (await en("select id from person where navn = $1", [navn])).id;
+  const p = { ingrid: await pid("Ingrid Havnes"), jonas: await pid("Jonas Vik"), marte: await pid("Marte Solli"), eva };
+  const tekst2 = (tittel, dato3, punkter) => `${tittel.toUpperCase()}
+Fjordlys Eiendom AS, org.nr. 912 345 671
+${dato3}
+
+${punkter.map((x, i) => `${i + 1}. ${x}`).join("\n")}
+
+Oppdiktet eksempel til testversjonen.`;
+  const dok2 = async ({ organ, type = "protokoll", tittel, dato: dato3, punkter, signert = [], venter = [], status = "signert" }) => {
+    const innhold = tekst2(tittel, dato3, punkter);
+    const tid2 = `${dato3}T15:00:00+01`;
+    const d = (await en(
+      `insert into dokument (selskap_id, type, tittel, status, innhold, opprettet_av, opprettet, organ, motedato, innhold_sha256, sendt_tid, signert_tid)
+      values ($1, $2, $3, $4::dokument_status, $5::text, $6, $7::timestamptz, $8::dokument_organ, $9::date,
+        case when $4::text = 'utkast' then null else fingeravtrykk($5::text) end, case when $4::text = 'utkast' then null else $7::timestamptz end,
+        case when $4::text = 'signert' then $7::timestamptz end) returning id`,
+      [fjordlys, type, tittel, status, innhold, p.ingrid, tid2, organ, dato3]
+    )).id;
+    for (const s of [...signert, ...venter]) await db.query("insert into signatar values ($1, $2)", [d, p[s]]);
+    for (const s of signert) await db.query(`insert into signatur (dokument_id, person_id, signert_tid, metode) values ($1, $2, $3, 'test')`, [d, p[s], tid2]);
+    return d;
+  };
+  const ider = {};
+  ider.vedtekter = await dok2({ organ: "selskap", type: "vedtekter", tittel: "Vedtekter", dato: "2019-05-03", punkter: ["Selskapets navn er Fjordlys Eiendom AS.", "Aksjekapitalen er 30 000 kroner fordelt p\xE5 30 aksjer.", "Styret har ett til tre medlemmer."] });
+  ider.gf2025 = await dok2({ organ: "generalforsamling", tittel: "Protokoll fra ordin\xE6r generalforsamling 2025", dato: "2025-06-03", punkter: ["\xC5rsregnskapet for 2024 ble godkjent.", "Det ble ikke vedtatt utbytte."], signert: ["ingrid", "jonas"] });
+  ider.gf2026 = await dok2({ organ: "generalforsamling", tittel: "Protokoll fra ordin\xE6r generalforsamling 2026", dato: "2026-05-20", punkter: ["\xC5rsregnskapet for 2025 ble godkjent.", "Det ble ikke vedtatt utbytte.", "Styrets godtgj\xF8relse ble fastsatt."], signert: ["ingrid", "jonas"] });
+  ider.eogf = await dok2({ organ: "ekstraordinaer_generalforsamling", tittel: "Protokoll fra ekstraordin\xE6r generalforsamling", dato: "2026-10-14", punkter: ["Jonas Vik ble gjenvalgt som styremedlem."], signert: ["ingrid", "jonas"] });
+  ider.styre2 = await dok2({ organ: "styre", tittel: "Protokoll fra styrem\xF8te 2/2026", dato: "2026-08-27", punkter: ["Halv\xE5rsregnskapet ble gjennomg\xE5tt.", "Tilbud p\xE5 nytt tak i Havnegata 1 ble behandlet."], signert: ["ingrid", "jonas"] });
+  ider.styre3 = await dok2({ organ: "styre", tittel: "Protokoll fra styrem\xF8te 3/2026", dato: "2026-11-18", punkter: ["Budsjett for 2027 ble vedtatt.", "Leieforholdet i andre etasje ble dr\xF8ftet."], signert: ["ingrid", "jonas"] });
+  ider.styre4 = await dok2({ organ: "styre", tittel: "Protokoll fra styrem\xF8te 4/2026", dato: "2026-12-16", punkter: ["Refinansiering av l\xE5net ble dr\xF8ftet."], signert: ["ingrid"], venter: ["jonas"], status: "til_signering" });
+  ider.gfUtkast = await dok2({ organ: "generalforsamling", tittel: "Utkast: protokoll fra ordin\xE6r generalforsamling 2027", dato: "2027-05-19", punkter: ["\xC5rsregnskapet for 2026 legges fram."], status: "utkast" });
+  ider.avtale = await dok2({ organ: "avtale", type: "aksjonaeravtale", tittel: "Aksjon\xE6ravtale", dato: "2023-04-01", punkter: ["Partene har forkj\xF8psrett ved salg av aksjer.", "Avtalen gjelder s\xE5 lenge partene eier aksjer i selskapet."], signert: ["ingrid", "jonas", "marte", "eva"] });
+  ider.opsjon = await dok2({ organ: "avtale", type: "avtale", tittel: "Opsjonsavtale mellom Havnes Holding AS og Eva Strand", dato: "2024-02-12", punkter: ["Eva Strand har rett til \xE5 kj\xF8pe ytterligere to aksjer innen 2028."], signert: ["ingrid", "eva"] });
+  return { eva, ...ider };
+}
 
 // app/src/visning.js
 var e = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -293,6 +342,7 @@ function minRolle(s) {
   if (s.roller?.length) return s.roller.map((r) => ROLLE[r] ?? r).join(" og ").replace(/ og (\w)/, (m, c) => " og " + c.toLowerCase());
   if (s.fullmakt) return "Regnskapsf\xF8rer med fullmakt";
   if (s.niva) return "Invitert, kan lese";
+  if (s.aksjonaer) return "Aksjon\xE6r";
   return "";
 }
 var chip = (tekst2, type = "ok") => `<span class="chip chip-${type}">${e(tekst2)}</span>`;
@@ -324,19 +374,20 @@ var MENY = [
   ["Frister", "frister"],
   ["M\xF8ter og protokoller", "moter"],
   ["Signering", "signering"],
+  ["Arkiv", "arkiv"],
   ["Aksjeeierbok", "aksjeeierbok"],
   ["Dokumenter", "dokumenter"],
   ["Innsending", "innsending"],
   ["Revisor", "revisor"],
   ["Personer og tilgang", "personer"]
 ];
-var mitt = (o) => ({ id: o.id, navn: o.navn, fullmakt: o.fullmakt, niva: o.niva, roller: o.roller.filter((r) => r.meg).map((r) => r.type) });
+var mitt = (o) => ({ id: o.id, navn: o.navn, fullmakt: o.fullmakt, niva: o.niva, aksjonaer: o.aksjonaer, bare_aksjonaer: o.bare_aksjonaer, roller: o.roller.filter((r) => r.meg).map((r) => r.type) });
 function toppMeny(meg2, s, aktiv = "Oversikt") {
   return `<div class="topp"><div class="topp-inn bred"><div class="topp-venstre"><a class="merke" href="#/selskaper">${LOGO}<span>styrbord</span></a>
 <a class="bytt" href="#/selskaper" aria-label="Bytt selskap"><span class="bytt-tekst"><span class="bytt-navn">${e(s.navn)}</span><span class="bytt-rolle">${e(minRolle(s))}</span></span>
 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="#C4CFDC" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6l3-3 3 3M5 10l3 3 3-3"></path></svg></a></div>
 <div class="topp-bruker"><span class="topp-navn">${e(meg2.navn)}</span><button type="button" class="lenkeknapp lys" data-loggut>Logg ut</button></div></div></div>
-<div class="meny"><nav aria-label="Hovedmeny">${MENY.map(([navn, sti]) => `<a href="#/selskap/${e(s.id)}${sti ? "/" + sti : ""}"${navn === aktiv ? ' aria-current="page"' : ""}>${e(navn)}</a>`).join("")}</nav></div>`;
+<div class="meny"><nav aria-label="Hovedmeny">${(s.bare_aksjonaer ? MENY.filter(([, sti]) => sti === "arkiv") : MENY).map(([navn, sti]) => `<a href="#/selskap/${e(s.id)}${sti ? "/" + sti : ""}"${navn === aktiv ? ' aria-current="page"' : ""}>${e(navn)}</a>`).join("")}</nav></div>`;
 }
 function forslagTekst(f) {
   const hva = `${OPPGAVE[f.type] ?? f.type}${f.periode ? " for " + f.periode : ""}`;
@@ -344,6 +395,7 @@ function forslagTekst(f) {
   return { tittel: `${hva} er fylt ut`, knapp: f.kan_bekrefte ? "Se over og bekreft" : "Se forslaget", klar: true };
 }
 function statusForSelskap(s) {
+  if (s.bare_aksjonaer) return ["Innsyn i arkivet", "noytral"];
   if (s.avvik > 0) return ["Avvik mot Br\xF8nn\xF8ysund", "feil"];
   if (s.klare > 0) return ["Klar til bekreftelse", "venter"];
   if (s.mangler > 0) return ["Mangler opplysninger", "venter"];
@@ -362,7 +414,7 @@ function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null
 <thead><tr><th scope="col" style="width: 34%">Selskap</th><th scope="col" style="width: 26%">Din rolle</th><th scope="col" style="width: 22%">Status</th><th scope="col" style="width: 18%">Neste frist</th></tr></thead>
 <tbody>${selskaper.map((s) => {
     const [tekst2, type] = statusForSelskap(s);
-    return `<tr><th scope="row"><a class="selskapslenke" href="#/selskap/${e(s.id)}">${e(s.navn)}</a><div class="dempet normal">${e(orgnr(s.orgnr))}</div></th><td>${e(minRolle(s))}</td><td>${chip(tekst2, type)}</td><td>${e(dato(s.neste_frist))}</td></tr>`;
+    return `<tr><th scope="row"><a class="selskapslenke" href="#/selskap/${e(s.id)}${s.bare_aksjonaer ? "/arkiv" : ""}">${e(s.navn)}</a><div class="dempet normal">${e(orgnr(s.orgnr))}</div></th><td>${e(minRolle(s))}</td><td>${chip(tekst2, type)}</td><td>${e(dato(s.neste_frist))}</td></tr>`;
   }).join("")}</tbody></table></div>`;
   return `${testbanner()}${enkelTopp(meg2)}<main class="innhold smal">
 <section><h1>${e(overskrift)}</h1>${liste}</section>
@@ -756,6 +808,51 @@ ${liste.kan_signere.map((x) => `<label class="avkryss"><input type="checkbox" na
 <div><button class="knapp primar">Send til signering</button></div></fieldset></form>
 <p><button type="button" class="lenkeknapp" data-slett-utkast="${e(d.id)}">Slett utkastet</button></p></section>` : ""}
 ${d.status === "til_signering" && d.kan_redigere && ingenSignert ? `<p><button type="button" class="lenkeknapp" data-trekk-signering="${e(d.id)}">Trekk dokumentet tilbake til utkast</button></p>` : ""}
+</main>`;
+}
+var ORGAN = { styre: "Styret", generalforsamling: "Generalforsamling", ekstraordinaer_generalforsamling: "Ekstraordin\xE6r generalforsamling", selskap: "Selskapet", avtale: "Avtale" };
+var ARKIVFANER = {
+  alle: ["Alle", () => true],
+  gf: ["Generalforsamling", (d) => d.organ === "generalforsamling" || d.organ === "ekstraordinaer_generalforsamling"],
+  styre: ["Styret", (d) => d.organ === "styre"],
+  selskap: ["Selskapsdokumenter", (d) => d.organ === "selskap"],
+  avtaler: ["Avtaler", (d) => d.organ === "avtale"]
+};
+function arkivInnsyn(a) {
+  if (a.i_styret) return "Du ser arkivet som medlem av styret eller daglig leder: alt fra styret og generalforsamlingen, ogs\xE5 utkast. Avtaler ser du bare n\xE5r du er part.";
+  if (a.fullmakt) return "Du ser arkivet som regnskapsbyr\xE5 med fullmakt: generalforsamlingens og selskapets dokumenter. Styrets protokoller er bare for styret.";
+  if (a.bare_aksjonaer) return "Du ser arkivet som aksjon\xE6r: signerte protokoller fra generalforsamlingen og selskapets dokumenter. Styrets protokoller er bare for styret.";
+  return "Du ser signerte protokoller fra generalforsamlingen og selskapets dokumenter. Styrets protokoller er bare for styret.";
+}
+var ramse = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} og ${l.at(-1)}`;
+var arkivStatus = (d) => d.status === "signert" && d.signatarer.length ? `Signert av ${ramse(d.signatarer.map((x) => x.navn))}` : d.status === "signert" || d.status === "arkivert" ? "Gjeldende" : d.status === "til_signering" ? `Til signering, ${signertAv(d)} har signert` : "Utkast";
+function arkiv({ meg: meg2, o, a, fane = "alle" }) {
+  const valgt = ARKIVFANER[fane] ? fane : "alle";
+  const synlige = Object.entries(ARKIVFANER).filter(([id, [, f]]) => id === "alle" || a.dokumenter.some(f) || id === "styre" && a.i_styret || id === "gf");
+  const rader = a.dokumenter.filter(ARKIVFANER[valgt][1]);
+  const ar = [...new Set(rader.map((d) => String(d.dato).slice(0, 4)))];
+  const base = `#/selskap/${e(o.id)}/arkiv`;
+  return `${testbanner()}${toppMeny(meg2, mitt(o), "Arkiv")}<main class="innhold">
+<div class="tittelrad"><div><h1>Arkiv</h1><p class="dempet">${e(o.navn)}. Protokoller og dokumenter, sortert etter organ og \xE5r.</p></div></div>
+<p class="morkdempet">${e(arkivInnsyn(a))}</p>
+<nav class="filter" aria-label="Organ">${synlige.map(([id, [navn, f]]) => `<a class="filterknapp" href="${base}${id === "alle" ? "" : "/" + id}"${id === valgt ? ' aria-current="page"' : ""}>${e(navn)} (${a.dokumenter.filter(f).length})</a>`).join("")}</nav>
+${rader.length ? ar.map((aar) => `<section><h2>${e(aar)}</h2><div class="kort"><ul class="tidslinje">${rader.filter((d) => String(d.dato).startsWith(aar)).map((d) => `<li>
+<div class="tidslinje-dato">${e(dato(d.dato, false))}</div>
+<div class="tidslinje-tekst"><a href="${base}/dok/${e(d.id)}">${e(d.tittel)}</a><div class="dempet">${e(arkivStatus(d))}</div></div>
+<div class="tidslinje-merke">${chip(ORGAN[d.organ] ?? d.organ, d.organ === "styre" ? "ok" : "noytral")}${d.status === "signert" || d.status === "arkivert" ? "" : " " + chip(...DOKSTATUS[d.status])}</div></li>`).join("")}</ul></div></section>`).join("") : `<div class="kort tomt"><p>${a.dokumenter.length ? "Ingen dokumenter under dette organet." : "Det ligger ingen dokumenter i arkivet som du har innsyn i."}</p>${a.kan_redigere ? `<p><a href="#/selskap/${e(o.id)}/moter">Lag protokoll for ordin\xE6r generalforsamling</a></p>` : ""}</div>`}
+</main>`;
+}
+function arkivDokument({ meg: meg2, o, a, d }) {
+  return `${testbanner()}${toppMeny(meg2, mitt(o), "Arkiv")}<main class="innhold">
+<p><a href="#/selskap/${e(o.id)}/arkiv">Hele arkivet</a></p>
+<div class="tittelrad"><div><h1>${e(d.tittel)}</h1><p class="dempet">${e(o.navn)} \xB7 ${chip(ORGAN[d.organ] ?? d.organ, d.organ === "styre" ? "ok" : "noytral")} ${chip(...DOKSTATUS[d.status])}${d.motedato ? ` \xB7 ${e(dato(d.motedato))}` : ""}</p></div></div>
+${d.uendret ? "" : `<p class="alvor" role="alert">Teksten stemmer ikke med fingeravtrykket fra signeringen.</p>`}
+<section><pre class="protokoll kort" tabindex="0" aria-label="Dokumentets tekst">${e(d.innhold)}</pre>
+<p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av teksten (SHA-256): ${e(d.sha256)}</p></section>
+${d.signatarer.length ? `<section><h2>Signaturer</h2><div class="kort rull"><table class="t" style="min-width: 520px">
+<thead><tr><th scope="col" style="width: 50%">Navn</th><th scope="col" style="width: 50%">Status</th></tr></thead>
+<tbody>${d.signatarer.map((x) => `<tr><th scope="row">${e(x.navn)}</th><td>${x.signert_tid ? `Signert ${e(tid(x.signert_tid))}` : "Venter"}</td></tr>`).join("")}</tbody></table></div>${testmerke}</section>` : ""}
+${d.status !== "signert" && !a.bare_aksjonaer ? `<p><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">\xC5pne i Signering</a></p>` : ""}
 </main>`;
 }
 var KLIENTSTATUS = {
@@ -2090,6 +2187,9 @@ var tilgang_i_appen_default = "-- Styreportalen: det nettappen trenger for siden
 // supabase/migrations/0013_signering.sql
 var signering_default = "-- Styreportalen: signering av dokumenter.\n-- Et dokument l\xE5ses n\xE5r det sendes til signering. Hver signatar signerer for seg selv, mot et fingeravtrykk av teksten.\n-- Signaturen er forel\xF8pig en registrering i portalen (metode 'test'). BankID-signering er ikke bygget.\n\nalter table dokument add column innhold_sha256 text, add column sendt_tid timestamptz, add column signert_tid timestamptz;\n\ncreate table signatar (\n  dokument_id uuid not null references dokument on delete cascade,\n  person_id uuid not null references person,\n  primary key (dokument_id, person_id)\n);\nalter table signatar enable row level security;\ncreate policy les on signatar for select to authenticated using (\n  exists (select 1 from dokument d where d.id = signatar.dokument_id and har_tilgang(d.selskap_id)));\n\n-- All skriving g\xE5r gjennom funksjonene under. Direkte skriving stenges.\ndo $$\ndeclare r text;\nbegin\n  foreach r in array array['anon', 'authenticated'] loop\n    if exists (select 1 from pg_roles where rolname = r) then\n      execute format('revoke insert, update, delete on dokument, signatur, signatar from %I', r);\n    end if;\n  end loop;\nend $$;\n\ncreate function fingeravtrykk(p_tekst text) returns text language sql immutable as $$\n  select encode(sha256(convert_to(coalesce(p_tekst, ''), 'UTF8')), 'hex')\n$$;\n\ncreate function lag_dokument(p_selskap uuid, p_type text, p_tittel text, p_innhold text) returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_id uuid;\nbegin\n  if min_person_id() is null or not kan_redigere(p_selskap) then raise exception 'Du har ikke myndighet til \xE5 lage dokumenter for selskapet'; end if;\n  if coalesce(btrim(p_tittel), '') = '' or coalesce(btrim(p_innhold), '') = '' then raise exception 'Dokumentet m\xE5 ha tittel og tekst'; end if;\n  if p_innhold like '%[mangler:%' then raise exception 'Dokumentet mangler opplysninger og kan ikke lagres f\xF8r de er fylt inn'; end if;\n  insert into dokument (selskap_id, type, tittel, innhold, opprettet_av)\n  values (p_selskap, coalesce(nullif(btrim(p_type), ''), 'dokument'), btrim(p_tittel), p_innhold, min_person_id()) returning id into v_id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (p_selskap, min_person_id(), 'dokument_opprettet', jsonb_build_object('dokument', v_id, 'tittel', btrim(p_tittel)));\n  return v_id;\nend $$;\n\ncreate function send_til_signering(p_dokument uuid, p_personer uuid[]) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare d dokument; v_uten int;\nbegin\n  select * into d from dokument where id = p_dokument for update;\n  if d.id is null or min_person_id() is null or not kan_redigere(d.selskap_id) then raise exception 'Du har ikke myndighet til \xE5 sende dokumentet til signering'; end if;\n  if d.status <> 'utkast' then raise exception 'Dokumentet er allerede sendt til signering'; end if;\n  if p_personer is null or cardinality(p_personer) = 0 then raise exception 'Velg minst \xE9n som skal signere'; end if;\n  select count(*) into v_uten from unnest(p_personer) x\n   where not exists (select 1 from rolle r where r.selskap_id = d.selskap_id and r.person_id = x and r.gyldig_til is null);\n  if v_uten > 0 then raise exception 'Alle som skal signere, m\xE5 ha en rolle i selskapet'; end if;\n  insert into signatar (dokument_id, person_id) select distinct p_dokument, x from unnest(p_personer) x;\n  update dokument set status = 'til_signering', innhold_sha256 = fingeravtrykk(innhold), sendt_tid = now() where id = p_dokument;\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (d.selskap_id, min_person_id(), 'sendt_til_signering', jsonb_build_object('dokument', p_dokument, 'signatarer', to_jsonb(p_personer), 'sha256', fingeravtrykk(d.innhold)));\nend $$;\n\n-- Signerer for den innloggede. p_sha256 er fingeravtrykket av teksten signataren fikk se.\ncreate function signer_dokument(p_dokument uuid, p_sha256 text) returns text\nlanguage plpgsql security definer set search_path = public as $$\ndeclare d dokument; v_meg uuid := min_person_id(); v_igjen int;\nbegin\n  select * into d from dokument where id = p_dokument for update;\n  if d.id is null or v_meg is null or not exists (select 1 from signatar where dokument_id = p_dokument and person_id = v_meg) then\n    raise exception 'Du er ikke bedt om \xE5 signere dette dokumentet';\n  end if;\n  if d.status <> 'til_signering' then raise exception 'Dokumentet er ikke til signering'; end if;\n  if not exists (select 1 from rolle r where r.selskap_id = d.selskap_id and r.person_id = v_meg and r.gyldig_til is null) then\n    raise exception 'Du har ikke lenger en rolle i selskapet';\n  end if;\n  if d.innhold_sha256 is distinct from fingeravtrykk(d.innhold) or p_sha256 is distinct from d.innhold_sha256 then\n    raise exception 'Teksten stemmer ikke med det som ble sendt til signering';\n  end if;\n  if exists (select 1 from signatur where dokument_id = p_dokument and person_id = v_meg) then raise exception 'Du har allerede signert'; end if;\n  insert into signatur (dokument_id, person_id, metode) values (p_dokument, v_meg, 'test');\n  insert into logg (selskap_id, person_id, handling, detaljer) values (d.selskap_id, v_meg, 'dokument_signert', jsonb_build_object('dokument', p_dokument, 'sha256', d.innhold_sha256, 'metode', 'test'));\n  select count(*) into v_igjen from signatar s where s.dokument_id = p_dokument\n     and not exists (select 1 from signatur g where g.dokument_id = s.dokument_id and g.person_id = s.person_id);\n  if v_igjen = 0 then\n    update dokument set status = 'signert', signert_tid = now() where id = p_dokument;\n    insert into logg (selskap_id, handling, detaljer) values (d.selskap_id, 'dokument_ferdig_signert', jsonb_build_object('dokument', p_dokument));\n    return 'signert';\n  end if;\n  return 'til_signering';\nend $$;\n\n-- Trekker dokumentet tilbake til utkast. Bare f\xF8r noen har signert.\ncreate function trekk_signering(p_dokument uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare d dokument;\nbegin\n  select * into d from dokument where id = p_dokument for update;\n  if d.id is null or min_person_id() is null or not kan_redigere(d.selskap_id) then raise exception 'Du har ikke myndighet til \xE5 trekke dokumentet'; end if;\n  if d.status <> 'til_signering' then raise exception 'Dokumentet er ikke til signering'; end if;\n  if exists (select 1 from signatur where dokument_id = p_dokument) then raise exception 'Noen har allerede signert. Dokumentet kan ikke trekkes'; end if;\n  delete from signatar where dokument_id = p_dokument;\n  update dokument set status = 'utkast', innhold_sha256 = null, sendt_tid = null where id = p_dokument;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (d.selskap_id, min_person_id(), 'signering_trukket', jsonb_build_object('dokument', p_dokument));\nend $$;\n\ncreate function slett_utkast(p_dokument uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare d dokument;\nbegin\n  select * into d from dokument where id = p_dokument for update;\n  if d.id is null or min_person_id() is null or not kan_redigere(d.selskap_id) then raise exception 'Du har ikke myndighet til \xE5 slette dokumentet'; end if;\n  if d.status <> 'utkast' then raise exception 'Bare utkast kan slettes'; end if;\n  delete from dokument where id = p_dokument;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (d.selskap_id, min_person_id(), 'utkast_slettet', jsonb_build_object('dokument', p_dokument, 'tittel', d.tittel));\nend $$;\n\n-- Lesing. Kj\xF8rer som innlogget bruker, s\xE5 tilgangsreglene avgj\xF8r hva som vises.\ncreate function selskap_dokumenter(p_selskap uuid) returns jsonb language sql stable as $$\n  select jsonb_build_object(\n    'kan_redigere', kan_redigere(p_selskap),\n    'kan_signere', coalesce((select jsonb_agg(jsonb_build_object('person_id', p.id, 'navn', p.navn, 'rolle', r.type) order by r.type, p.navn)\n        from (select distinct on (person_id) person_id, type from rolle where selskap_id = p_selskap and gyldig_til is null and person_id is not null order by person_id, type) r\n        join person p on p.id = r.person_id), '[]'),\n    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', d.id, 'type', d.type, 'tittel', d.tittel, 'status', d.status, 'opprettet', d.opprettet, 'sendt_tid', d.sendt_tid, 'signert_tid', d.signert_tid,\n        'min_tur', d.status = 'til_signering' and exists (select 1 from signatar s where s.dokument_id = d.id and s.person_id = min_person_id())\n                   and not exists (select 1 from signatur g where g.dokument_id = d.id and g.person_id = min_person_id()),\n        'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode) order by p.navn)\n            from signatar s join person p on p.id = s.person_id left join signatur g on g.dokument_id = s.dokument_id and g.person_id = s.person_id\n            where s.dokument_id = d.id), '[]')) order by d.opprettet desc)\n      from dokument d where d.selskap_id = p_selskap), '[]'))\n$$;\n\ncreate function dokument_detalj(p_dokument uuid) returns jsonb language sql stable as $$\n  select jsonb_build_object('id', d.id, 'selskap_id', d.selskap_id, 'tittel', d.tittel, 'type', d.type, 'status', d.status, 'innhold', d.innhold,\n    'sha256', coalesce(d.innhold_sha256, fingeravtrykk(d.innhold)), 'uendret', d.innhold_sha256 is null or d.innhold_sha256 = fingeravtrykk(d.innhold),\n    'sendt_tid', d.sendt_tid, 'signert_tid', d.signert_tid, 'kan_redigere', kan_redigere(d.selskap_id),\n    'min_tur', d.status = 'til_signering' and exists (select 1 from signatar s where s.dokument_id = d.id and s.person_id = min_person_id())\n               and not exists (select 1 from signatur g where g.dokument_id = d.id and g.person_id = min_person_id()),\n    'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode) order by p.navn)\n        from signatar s join person p on p.id = s.person_id left join signatur g on g.dokument_id = s.dokument_id and g.person_id = s.person_id\n        where s.dokument_id = d.id), '[]'))\n  from dokument d where d.id = p_dokument\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['lag_dokument(uuid, text, text, text)', 'send_til_signering(uuid, uuid[])', 'signer_dokument(uuid, text)', 'trekk_signering(uuid)', 'slett_utkast(uuid)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
 
+// supabase/migrations/0014_arkiv.sql
+var arkiv_default = "-- Styrbord: dokumentarkiv med innsyn etter organ.\n-- Hvert dokument h\xF8rer til ett organ. Hvem som f\xE5r se det, avgj\xF8res her i databasen og ikke i nettappen:\n--   styre                             styret og daglig leder\n--   generalforsamling og ekstraordin\xE6r  styret, og n\xE5r protokollen er signert: aksjon\xE6rer og andre med tilgang til selskapet\n--   selskap (vedtekter o.l.)          som generalforsamling\n--   avtale (aksjon\xE6ravtale o.l.)      bare partene, det vil si de som signerer, og den som la den inn\n-- Utkast og dokumenter til signering ses bare av styret, av den som laget dem og av dem som skal signere.\n\ncreate type dokument_organ as enum ('styre', 'generalforsamling', 'ekstraordinaer_generalforsamling', 'selskap', 'avtale');\nalter table dokument add column organ dokument_organ not null default 'selskap', add column motedato date;\n-- Dokumentene som finnes fra f\xF8r, er protokoller fra generalforsamling.\nupdate dokument set organ = 'generalforsamling' where type = 'protokoll';\ncreate index on dokument (selskap_id, organ);\n\ncreate function i_styret(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select exists (select 1 from rolle where selskap_id = p_selskap and person_id = min_person_id() and gyldig_til is null\n                   and type in ('styreleder', 'styremedlem', 'varamedlem', 'daglig_leder'))\n$$;\n\n-- Aksjon\xE6r: st\xE5r i aksjeeierboken som eier av minst \xE9n aksje i dag.\ncreate function er_aksjonaer(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select min_person_id() is not null and exists (\n    select 1 from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id\n    where a.selskap_id = p_selskap and a.person_id = min_person_id() and p.avhendet is null)\n$$;\n\ncreate function kan_se_dokument(d dokument) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select min_person_id() is not null and (\n    d.opprettet_av = min_person_id()\n    or exists (select 1 from signatar s where s.dokument_id = d.id and s.person_id = min_person_id())\n    or (d.organ <> 'avtale' and i_styret(d.selskap_id))\n    or (d.organ in ('generalforsamling', 'ekstraordinaer_generalforsamling', 'selskap')\n        and (har_fullmakt(d.selskap_id)\n             or (d.status in ('signert', 'arkivert') and (har_tilgang(d.selskap_id) or er_aksjonaer(d.selskap_id))))))\n$$;\n\ndrop policy les on dokument;\ncreate policy les on dokument for select to authenticated using (kan_se_dokument(dokument));\ndrop policy les on signatar;\ncreate policy les on signatar for select to authenticated using (\n  exists (select 1 from dokument d where d.id = signatar.dokument_id and kan_se_dokument(d)));\ndrop policy les on signatur;\ncreate policy les on signatur for select to authenticated using (\n  exists (select 1 from dokument d where d.id = signatur.dokument_id and kan_se_dokument(d)));\n\n-- Aksjon\xE6rer ser selskapet i listen sin, men ikke forslag, frister eller tilganger. De f\xF8lger fortsatt har_tilgang.\ndrop policy les on selskap;\ncreate policy les on selskap for select to authenticated using (har_tilgang(id) or er_aksjonaer(id));\n\n-- Nytt dokument, n\xE5 med organ og m\xF8tedato. Uten organ: protokoller legges til generalforsamlingen, resten til selskapet.\ndrop function lag_dokument(uuid, text, text, text);\ncreate function lag_dokument(p_selskap uuid, p_type text, p_tittel text, p_innhold text, p_organ dokument_organ default null, p_motedato date default null) returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_id uuid; v_type text := coalesce(nullif(btrim(p_type), ''), 'dokument');\nbegin\n  if min_person_id() is null or not kan_redigere(p_selskap) then raise exception 'Du har ikke myndighet til \xE5 lage dokumenter for selskapet'; end if;\n  if coalesce(btrim(p_tittel), '') = '' or coalesce(btrim(p_innhold), '') = '' then raise exception 'Dokumentet m\xE5 ha tittel og tekst'; end if;\n  if p_innhold like '%[mangler:%' then raise exception 'Dokumentet mangler opplysninger og kan ikke lagres f\xF8r de er fylt inn'; end if;\n  if p_organ = 'styre' and not i_styret(p_selskap) then raise exception 'Bare styret kan lage styredokumenter'; end if;\n  insert into dokument (selskap_id, type, tittel, innhold, opprettet_av, organ, motedato)\n  values (p_selskap, v_type, btrim(p_tittel), p_innhold, min_person_id(),\n          coalesce(p_organ, case when v_type = 'protokoll' then 'generalforsamling' else 'selskap' end::dokument_organ), p_motedato) returning id into v_id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (p_selskap, min_person_id(), 'dokument_opprettet', jsonb_build_object('dokument', v_id, 'tittel', btrim(p_tittel)));\n  return v_id;\nend $$;\n\n-- Mine selskaper, n\xE5 ogs\xE5 for aksjon\xE6rer.\ndrop function mine_selskaper();\ncreate function mine_selskaper()\nreturns table (id uuid, orgnr text, navn text, roller text[], niva tilgang_niva, fullmakt boolean,\n               klare int, mangler int, neste_frist date, avvik int, aksjonaer boolean, bare_aksjonaer boolean)\nlanguage sql stable as $$\n  select s.id, s.orgnr, s.navn,\n    coalesce((select array_agg(r.type::text order by r.type) from rolle r\n              where r.selskap_id = s.id and r.person_id = min_person_id() and r.gyldig_til is null), '{}'),\n    mitt_niva(s.id), har_fullmakt(s.id),\n    (select count(*)::int from forslag f where f.selskap_id = s.id and f.status in ('klar_til_kontroll', 'venter_pa_kunde')),\n    (select count(*)::int from forslag f where f.selskap_id = s.id and f.status = 'mangler_opplysninger'),\n    (select min(f.frist) from forslag f where f.selskap_id = s.id and f.status not in ('sendt', 'levert')),\n    case when har_tilgang(s.id) then jsonb_array_length(s.brreg_avvik)\n      + (select count(*)::int from jsonb_array_elements(aksjeeierbok_kontroll(s.id)) k where k->>'kode' <> 'tom') else 0 end,\n    er_aksjonaer(s.id), not har_tilgang(s.id)\n  from selskap s\n  order by s.navn\n$$;\n\n-- Selskapsoversikten f\xE5r med om den innloggede er aksjon\xE6r, og om det er det eneste grunnlaget for innsyn.\nalter function selskap_oversikt(uuid) rename to selskap_oversikt_grunn;\ncreate function selskap_oversikt(p_selskap uuid) returns jsonb language sql stable as $$\n  select selskap_oversikt_grunn(p_selskap) || jsonb_build_object(\n    'aksjonaer', er_aksjonaer(p_selskap), 'bare_aksjonaer', not har_tilgang(p_selskap), 'i_styret', i_styret(p_selskap))\n$$;\n\n-- Arkivet for ett selskap. Listen inneholder bare dokumentene den innloggede har innsyn i, og aldri selve teksten.\ncreate function selskap_arkiv(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when min_person_id() is null or not (har_tilgang(p_selskap) or er_aksjonaer(p_selskap)) then null else jsonb_build_object(\n    'selskap', jsonb_build_object('id', s.id, 'navn', s.navn, 'orgnr', s.orgnr),\n    'i_styret', i_styret(p_selskap), 'aksjonaer', er_aksjonaer(p_selskap), 'fullmakt', har_fullmakt(p_selskap),\n    'bare_aksjonaer', not har_tilgang(p_selskap), 'kan_redigere', kan_redigere(p_selskap),\n    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', d.id, 'organ', d.organ, 'type', d.type, 'tittel', d.tittel, 'status', d.status,\n        'motedato', d.motedato, 'dato', coalesce(d.motedato, d.signert_tid::date, d.opprettet::date),\n        'signert_tid', d.signert_tid,\n        'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid) order by p.navn)\n            from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id\n            where x.dokument_id = d.id), '[]'))\n        order by coalesce(d.motedato, d.signert_tid::date, d.opprettet::date) desc, d.opprettet desc)\n      from dokument d where d.selskap_id = p_selskap and kan_se_dokument(d)), '[]')) end\n  from selskap s where s.id = p_selskap\n$$;\n\ncreate function arkiv_dokument(p_dokument uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select jsonb_build_object('id', d.id, 'selskap_id', d.selskap_id, 'organ', d.organ, 'type', d.type, 'tittel', d.tittel, 'status', d.status,\n    'motedato', d.motedato, 'innhold', d.innhold, 'sha256', coalesce(d.innhold_sha256, fingeravtrykk(d.innhold)),\n    'uendret', d.innhold_sha256 is null or d.innhold_sha256 = fingeravtrykk(d.innhold), 'signert_tid', d.signert_tid,\n    'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode) order by p.navn)\n        from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id\n        where x.dokument_id = d.id), '[]'))\n  from dokument d where d.id = p_dokument and kan_se_dokument(d)\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['lag_dokument(uuid, text, text, text, dokument_organ, date)', 'selskap_arkiv(uuid)', 'arkiv_dokument(uuid)',\n                           'kan_se_dokument(dokument)', 'i_styret(uuid)', 'er_aksjonaer(uuid)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -2230,8 +2330,8 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default]);
-  await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) });
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default]);
+  await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
   window.addEventListener("hashchange", () => {
@@ -2382,7 +2482,8 @@ async function sendSkjema(ev) {
         const kilde = skjema.dataset.kilde;
         const u = kilde === "gf-protokoll" ? gf.res?.protokoll : dok.protokoll;
         const tittel = kilde === "gf-protokoll" ? `Protokoll fra ordin\xE6r generalforsamling ${gf.felt.ar ?? ""}`.trim() : "Protokoll om kapitalforh\xF8yelse";
-        const nyId = await bruker.rpc("lag_dokument", { selskap: selskap2, type: "protokoll", tittel, innhold: u?.tekst ?? "" });
+        const motedato = (kilde === "gf-protokoll" ? gf.felt.dato : dok.felt.dato) || null;
+        const nyId = await bruker.rpc("lag_dokument", { selskap: selskap2, type: "protokoll", tittel, innhold: u?.tekst ?? "", organ: "generalforsamling", motedato });
         location.hash = `#/selskap/${selskap2}/signering/${nyId}`;
         return;
       }
@@ -2458,6 +2559,25 @@ async function tegn(tilTopp = true) {
         return;
       }
       document.title = `${o.navn} \u2013 Styrbord`;
+      if (o.bare_aksjonaer && sti[2] !== "arkiv") {
+        location.hash = `#/selskap/${o.id}/arkiv`;
+        return;
+      }
+      if (sti[2] === "arkiv") {
+        const a = await bruker.rpc("selskap_arkiv", { selskap: o.id });
+        if (!a) {
+          rot.innerHTML = ingenTilgang(meg);
+          return;
+        }
+        const d = sti[3] === "dok" && sti[4] ? await bruker.rpc("arkiv_dokument", { dokument: sti[4] }) : null;
+        if (sti[3] === "dok" && !(d && d.selskap_id === o.id)) {
+          rot.innerHTML = ingenTilgang(meg);
+          return;
+        }
+        rot.innerHTML = d ? arkivDokument({ meg, o, a, d }) : arkiv({ meg, o, a, fane: sti[3] ?? "alle" });
+        if (tilTopp === true) window.scrollTo(0, 0);
+        return;
+      }
       if (sti[2] === "aksjeeierbok") rot.innerHTML = aksjeeierbok({ meg, o, bok: await bruker.rpc("selskap_aksjeeierbok", { selskap: o.id }), ...bokside });
       else if (sti[2] === "personer") {
         const t = await bruker.rpc("selskap_tilganger", { selskap: o.id });
