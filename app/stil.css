@@ -153,3 +153,6 @@ a.filterknapp { display: inline-flex; align-items: center; text-decoration: none
 .kortfakta dt { color: #5A5E66; } .kortfakta dd { margin: 0; }
 .selskapskort-knapper { display: flex; flex-wrap: wrap; gap: 12px; }
 @media (max-width: 640px) { .kortfakta > div { grid-template-columns: 1fr; } .kartflate { text-align: left; padding: 20px 16px; } }
+
+.felt textarea { font: inherit; padding: 10px 12px; border: 1px solid #8A8D93; border-radius: 4px; background: #FFFFFF; color: #0E1B2C; width: 100%; resize: vertical; line-height: 1.5; }
+.filter + section { margin-top: 24px; }

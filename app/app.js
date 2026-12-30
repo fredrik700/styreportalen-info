@@ -192,8 +192,8 @@ var JONAS = { navn: "Jonas Vik", fodselsdato: "1985-08-02" };
 var MARTE = { navn: "Marte Solli", fodselsdato: "1990-11-23" };
 var FREDRIK = { navn: "Fredrik Nord\xF8y", fodselsdato: "1994-06-10" };
 var HOLDING = { navn: "Havnes Holding AS", orgnr: "912345674" };
-var enhet = (orgnr4, navn, aksjekapital, antall_aksjer, stiftet, extra = {}) => ({
-  orgnr: orgnr4,
+var enhet = (orgnr5, navn, aksjekapital, antall_aksjer, stiftet, extra = {}) => ({
+  orgnr: orgnr5,
   navn,
   aksjekapital,
   antall_aksjer,
@@ -325,15 +325,280 @@ Oppdiktet eksempel til testversjonen.`;
   return { eva, ...ider };
 }
 
+// src/generalforsamling.mjs
+var MND = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"];
+var tolk = (d) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d ?? "");
+  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+};
+var iso2 = (d) => d.toISOString().slice(0, 10);
+var langDato = (d) => {
+  const t = tolk(d);
+  return t ? `${t.getUTCDate()}. ${MND[t.getUTCMonth()]} ${t.getUTCFullYear()}` : null;
+};
+var kr = (n) => Number.isFinite(n) ? `${n < 0 ? "\u2212" : ""}${String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} kr` : null;
+var orgnr = (o) => /^\d{9}$/.test(o ?? "") ? `${o.slice(0, 3)} ${o.slice(3, 6)} ${o.slice(6)}` : null;
+var INNKALLINGSDAGER = 7;
+function ordinaerGeneralforsamling({ selskap: selskap2 = {}, roller = [], eiere = [], ar, mote = {}, sak = {}, idag: idag2 = null } = {}) {
+  const lag2 = () => {
+    const mangler2 = [];
+    return { mangler: mangler2, felt: (v, navn) => {
+      if (v == null || v === "") {
+        mangler2.push(navn);
+        return `[mangler: ${navn}]`;
+      }
+      return v;
+    } };
+  };
+  const styreleder = roller.find((r) => r.type === "styreleder")?.navn ?? null;
+  const harRevisor = roller.some((r) => r.type === "revisor");
+  const revisor = roller.find((r) => r.type === "revisor")?.navn ?? null;
+  const totalt = eiere.reduce((s, e2) => s + (Number(e2.antall) || 0), 0);
+  const motedato = tolk(mote.dato);
+  const varsler = [];
+  const sisteInnkalling = motedato ? iso2(new Date(motedato.getTime() - INNKALLINGSDAGER * 864e5)) : null;
+  if (motedato && Number.isInteger(ar)) {
+    if (mote.dato > `${ar + 1}-06-30`) varsler.push(`M\xF8tedatoen er etter 30. juni ${ar + 1}, som er fristen for ordin\xE6r generalforsamling for regnskaps\xE5ret ${ar}.`);
+    if (mote.dato <= `${ar}-12-31`) varsler.push(`M\xF8tedatoen er f\xF8r regnskaps\xE5ret ${ar} er avsluttet.`);
+  }
+  if (sisteInnkalling && idag2 && idag2 > sisteInnkalling) varsler.push(`Innkallingen skulle v\xE6rt sendt senest ${langDato(sisteInnkalling)} for \xE5 rekke en ukes varsel.`);
+  if (selskap2.antall_aksjer != null && totalt !== Number(selskap2.antall_aksjer)) varsler.push(`Aksjeeierboken viser ${totalt} aksjer, mens selskapet har ${selskap2.antall_aksjer} registrert. Rett dette f\xF8r protokollen brukes.`);
+  if (Number.isFinite(sak.utbytte) && Number.isFinite(sak.arsresultat) && sak.utbytte > 0 && sak.arsresultat <= 0) varsler.push("Det foresl\xE5s utbytte selv om \xE5rsresultatet ikke er positivt. Styret m\xE5 vurdere om selskapet har fri egenkapital og forsvarlig likviditet.");
+  const saker = [
+    "\xC5pning av m\xF8tet og opptak av fortegnelse over aksjeeiere som m\xF8ter",
+    "Valg av m\xF8teleder og en person til \xE5 undertegne protokollen sammen med m\xF8teleder",
+    "Godkjenning av innkalling og dagsorden",
+    `Godkjenning av \xE5rsregnskapet for ${Number.isInteger(ar) ? ar : "[mangler: regnskaps\xE5r]"}, herunder disponering av \xE5rsresultatet`,
+    ...harRevisor ? ["Godkjenning av revisors godtgj\xF8relse"] : []
+  ];
+  const i = lag2();
+  const innkalling = [
+    "INNKALLING TIL ORDIN\xC6R GENERALFORSAMLING",
+    `${i.felt(selskap2.navn, "selskapets navn")}, org.nr. ${i.felt(orgnr(selskap2.orgnr), "organisasjonsnummer")}`,
+    "",
+    `Styret innkaller til ordin\xE6r generalforsamling ${i.felt(langDato(mote.dato), "m\xF8tedato")} kl. ${i.felt(mote.klokkeslett, "klokkeslett")}.`,
+    `Sted: ${i.felt(mote.sted, "m\xF8tested")}`,
+    "",
+    "Til behandling foreligger:",
+    ...saker.map((s, n) => `${n + 1}. ${s}`),
+    "",
+    `Styrets forslag til vedtak i sak 4: \xC5rsregnskapet for ${i.felt(Number.isInteger(ar) ? ar : null, "regnskaps\xE5r")} godkjennes. \xC5rsresultatet p\xE5 ${i.felt(kr(sak.arsresultat), "\xE5rsresultat")} disponeres slik: ${Number.isFinite(sak.utbytte) && sak.utbytte > 0 ? `utbytte ${kr(sak.utbytte)}, resten overf\xF8res annen egenkapital` : Number.isFinite(sak.utbytte) ? "overf\xF8res annen egenkapital. Det deles ikke ut utbytte" : i.felt(null, "forslag til utbytte")}.`,
+    "",
+    "\xC5rsregnskapet f\xF8lger vedlagt.",
+    "Aksjeeiere som ikke kan m\xF8te, kan la seg representere ved fullmektig med skriftlig og datert fullmakt.",
+    "",
+    `${i.felt(mote.innkalt_dato ? langDato(mote.innkalt_dato) : null, "dato for innkallingen")}`,
+    `For styret i ${i.felt(selskap2.navn, "selskapets navn")}`,
+    `${i.felt(styreleder, "styreleder")}, styreleder`
+  ];
+  if (i.mangler.length === 0 && sisteInnkalling && mote.innkalt_dato > sisteInnkalling) varsler.push(`Innkallingen er datert ${langDato(mote.innkalt_dato)}, som er mindre enn en uke f\xF8r m\xF8tet.`);
+  const p = lag2();
+  const fortegnelse = eiere.length ? eiere.map((e2) => `   ${e2.navn}: ${e2.antall} aksjer`) : [`   ${p.felt(null, "aksjeeiere i aksjeeierboken")}`];
+  const protokoll = [
+    "PROTOKOLL FRA ORDIN\xC6R GENERALFORSAMLING",
+    `${p.felt(selskap2.navn, "selskapets navn")}, org.nr. ${p.felt(orgnr(selskap2.orgnr), "organisasjonsnummer")}`,
+    "",
+    `Ordin\xE6r generalforsamling ble holdt ${p.felt(langDato(mote.dato), "m\xF8tedato")} kl. ${p.felt(mote.klokkeslett, "klokkeslett")}. Sted: ${p.felt(mote.sted, "m\xF8tested")}.`,
+    "",
+    "1. \xC5pning og fortegnelse over aksjeeiere",
+    `M\xF8tet ble \xE5pnet av ${p.felt(mote.apnet_av ?? styreleder, "hvem som \xE5pnet m\xF8tet")}. F\xF8lgende aksjeeiere var til stede eller representert:`,
+    ...fortegnelse,
+    eiere.length ? `Til sammen var ${totalt} av ${p.felt(selskap2.antall_aksjer, "antall aksjer i selskapet")} aksjer representert. Fortegnelsen forutsetter at alle aksjeeierne m\xF8tte. Rett den hvis noen var frav\xE6rende.` : "",
+    "",
+    "2. Valg av m\xF8teleder og medundertegner",
+    `${p.felt(mote.moteleder, "m\xF8teleder")} ble valgt til m\xF8teleder. ${p.felt(mote.medundertegner, "person til \xE5 undertegne protokollen sammen med m\xF8teleder")} ble valgt til \xE5 undertegne protokollen sammen med m\xF8teleder.`,
+    "",
+    "3. Godkjenning av innkalling og dagsorden",
+    "Innkalling og dagsorden ble godkjent.",
+    "",
+    `4. Godkjenning av \xE5rsregnskapet for ${p.felt(Number.isInteger(ar) ? ar : null, "regnskaps\xE5r")}`,
+    `\xC5rsregnskapet for ${Number.isInteger(ar) ? ar : "[mangler: regnskaps\xE5r]"} ble godkjent. \xC5rsresultatet p\xE5 ${p.felt(kr(sak.arsresultat), "\xE5rsresultat")} disponeres slik: ${Number.isFinite(sak.utbytte) && sak.utbytte > 0 ? `utbytte ${kr(sak.utbytte)}${totalt ? ` (${kr(sak.utbytte / totalt)} per aksje)` : ""}, resten overf\xF8res annen egenkapital.` : Number.isFinite(sak.utbytte) ? "overf\xF8res annen egenkapital. Det deles ikke ut utbytte." : p.felt(null, "vedtak om utbytte")}`,
+    ...harRevisor ? ["", "5. Godkjenning av revisors godtgj\xF8relse", `Godtgj\xF8relsen til ${revisor ?? "revisor"} ble godkjent etter regning.`] : [],
+    "",
+    sak.enstemmig ? "Alle vedtak var enstemmige." : p.felt(null, "stemmetall for vedtakene"),
+    "",
+    "Det var ikke flere saker til behandling. M\xF8tet ble hevet.",
+    "",
+    `M\xF8teleder: ${p.felt(mote.moteleder, "m\xF8teleder")}   Signatur: ____________________`,
+    `Medundertegner: ${p.felt(mote.medundertegner, "person til \xE5 undertegne protokollen sammen med m\xF8teleder")}   Signatur: ____________________`
+  ].filter((l, n, alle) => !(l === "" && alle[n - 1] === ""));
+  return {
+    saker,
+    varsler,
+    siste_innkalling: sisteInnkalling,
+    innkalling: { tekst: innkalling.join("\n"), mangler: [...new Set(i.mangler)] },
+    protokoll: { tekst: protokoll.join("\n"), mangler: [...new Set(p.mangler)] }
+  };
+}
+
+// src/moter.mjs
+var tolk2 = (d) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d ?? "");
+  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+};
+var iso3 = (d) => d.toISOString().slice(0, 10);
+var orgnr2 = (o) => /^\d{9}$/.test(o ?? "") ? `${o.slice(0, 3)} ${o.slice(3, 6)} ${o.slice(6)}` : null;
+var lag = () => {
+  const mangler2 = [];
+  return { mangler: mangler2, felt: (v, navn) => {
+    if (v == null || v === "") {
+      mangler2.push(navn);
+      return `[mangler: ${navn}]`;
+    }
+    return v;
+  } };
+};
+var ramse = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} og ${l.at(-1)}`;
+var unike = (l) => [...new Set(l)];
+var INNKALLINGSDAGER2 = 7;
+var FORBEHOLD = "Tekstene er utkast fra portalen. Lovkravene er lagt inn fra hukommelsen og er ikke kontrollert mot lovteksten eller av jurist. Ingenting er sendt eller signert.";
+function tolkSaker(tekst2) {
+  return String(tekst2 ?? "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    const i = l.indexOf(":");
+    return i < 0 ? { tittel: l, vedtak: "" } : { tittel: l.slice(0, i).trim(), vedtak: l.slice(i + 1).trim() };
+  }).filter((s) => s.tittel);
+}
+var tolkNavn = (tekst2) => unike(String(tekst2 ?? "").split(/[,\n]/).map((x) => x.trim()).filter(Boolean));
+function styremote({ selskap: selskap2 = {}, roller = [], mote = {}, saker = [], idag: idag2 = null } = {}) {
+  const styreleder = roller.find((r) => r.type === "styreleder")?.navn ?? null;
+  const medlemmer = unike(roller.filter((r) => r.type === "styreleder" || r.type === "styremedlem").map((r) => r.navn).filter(Boolean));
+  const tilStede = mote.til_stede ?? [];
+  const medlemmerTilStede = tilStede.filter((n) => medlemmer.includes(n));
+  const ar = tolk2(mote.dato)?.getUTCFullYear() ?? null;
+  const nummer = mote.nummer ? `${mote.nummer}${ar ? `/${ar}` : ""}` : null;
+  const varsler = [];
+  if (medlemmer.length && tilStede.length && medlemmerTilStede.length * 2 <= medlemmer.length)
+    varsler.push(`Bare ${medlemmerTilStede.length} av ${medlemmer.length} styremedlemmer st\xE5r som til stede. Styret kan normalt bare treffe vedtak n\xE5r mer enn halvparten er til stede.`);
+  const ukjente = tilStede.filter((n) => !roller.some((r) => r.navn === n));
+  if (ukjente.length) varsler.push(`${ramse(ukjente)} st\xE5r som til stede, men har ingen rolle i selskapet i Br\xF8nn\xF8ysund. Sjekk skrivem\xE5ten.`);
+  if (mote.dato && mote.innkalt_dato && mote.innkalt_dato > mote.dato) varsler.push("Innkallingen er datert etter m\xF8tet.");
+  if (mote.dato && idag2 && mote.dato < idag2 && !mote.innkalt_dato) varsler.push("M\xF8tet er holdt, men det er ikke oppgitt n\xE5r innkallingen ble sendt.");
+  const i = lag();
+  const sakliste = saker.length ? saker.map((s, n) => `${n + 1}. ${s.tittel}`) : [`1. ${i.felt(null, "saker til behandling")}`];
+  const innkalling = [
+    `INNKALLING TIL STYREM\xD8TE${nummer ? ` ${nummer}` : ""}`,
+    `${i.felt(selskap2.navn, "selskapets navn")}, org.nr. ${i.felt(orgnr2(selskap2.orgnr), "organisasjonsnummer")}`,
+    "",
+    `Til: ${i.felt(medlemmer.length ? ramse(medlemmer) : null, "styremedlemmer")}`,
+    "",
+    `Det innkalles til styrem\xF8te ${i.felt(langDato(mote.dato), "m\xF8tedato")} kl. ${i.felt(mote.klokkeslett, "klokkeslett")}.`,
+    `Sted: ${i.felt(mote.sted, "m\xF8tested")}`,
+    "",
+    "Saker til behandling:",
+    ...sakliste,
+    "",
+    "Gi beskjed til styreleder hvis du ikke kan m\xF8te.",
+    "",
+    `${i.felt(mote.innkalt_dato ? langDato(mote.innkalt_dato) : null, "dato for innkallingen")}`,
+    `${i.felt(styreleder, "styreleder")}, styreleder`
+  ];
+  const p = lag();
+  const behandling = saker.length ? saker.flatMap((s, n) => ["", `Sak ${n + 1}. ${s.tittel}`, `Vedtak: ${p.felt(s.vedtak, `vedtak i sak ${n + 1}`)}`]) : ["", `Sak 1. ${p.felt(null, "saker til behandling")}`];
+  const forfall = medlemmer.filter((n) => !tilStede.includes(n));
+  const protokoll = [
+    `PROTOKOLL FRA STYREM\xD8TE${nummer ? ` ${nummer}` : ""}`,
+    `${p.felt(selskap2.navn, "selskapets navn")}, org.nr. ${p.felt(orgnr2(selskap2.orgnr), "organisasjonsnummer")}`,
+    "",
+    `Styrem\xF8te ble holdt ${p.felt(langDato(mote.dato), "m\xF8tedato")} kl. ${p.felt(mote.klokkeslett, "klokkeslett")}. Sted: ${p.felt(mote.sted, "m\xF8tested")}.`,
+    `M\xF8teleder: ${p.felt(mote.moteleder ?? styreleder, "m\xF8teleder")}`,
+    `Til stede: ${p.felt(tilStede.length ? ramse(tilStede) : null, "hvem som var til stede")}`,
+    ...tilStede.length && forfall.length ? [`Forfall: ${ramse(forfall)}`] : [],
+    `Innkallingen ble sendt ${p.felt(mote.innkalt_dato ? langDato(mote.innkalt_dato) : null, "dato for innkallingen")}. Det var ingen merknader til innkalling eller saksliste.`,
+    ...behandling,
+    "",
+    mote.enstemmig ? "Alle vedtak var enstemmige." : p.felt(null, "stemmetall for vedtakene"),
+    "",
+    "Det var ikke flere saker til behandling. M\xF8tet ble hevet.",
+    "",
+    ...(medlemmerTilStede.length ? medlemmerTilStede : [p.felt(null, "styremedlemmer som skal signere")]).map((n) => `${n}   Signatur: ____________________`)
+  ];
+  return {
+    organ: "styre",
+    nummer,
+    varsler,
+    signerer: medlemmerTilStede,
+    tittel: `Protokoll fra styrem\xF8te${nummer ? ` ${nummer}` : mote.dato ? ` ${langDato(mote.dato)}` : ""}`,
+    innkalling: { tekst: innkalling.join("\n"), mangler: unike(i.mangler) },
+    protokoll: { tekst: protokoll.join("\n"), mangler: unike(p.mangler) }
+  };
+}
+function ekstraordinaerGeneralforsamling({ selskap: selskap2 = {}, roller = [], eiere = [], mote = {}, saker = [], idag: idag2 = null } = {}) {
+  const styreleder = roller.find((r) => r.type === "styreleder")?.navn ?? null;
+  const totalt = eiere.reduce((s, e2) => s + (Number(e2.antall) || 0), 0);
+  const motedato = tolk2(mote.dato);
+  const varsler = [];
+  const sisteInnkalling = motedato ? iso3(new Date(motedato.getTime() - INNKALLINGSDAGER2 * 864e5)) : null;
+  if (sisteInnkalling && idag2 && idag2 > sisteInnkalling && !mote.innkalt_dato) varsler.push(`Innkallingen skulle v\xE6rt sendt senest ${langDato(sisteInnkalling)} for \xE5 rekke en ukes varsel.`);
+  if (sisteInnkalling && mote.innkalt_dato && mote.innkalt_dato > sisteInnkalling) varsler.push(`Innkallingen er datert ${langDato(mote.innkalt_dato)}, som er mindre enn en uke f\xF8r m\xF8tet. Kortere varsel krever normalt at alle aksjeeierne samtykker.`);
+  if (selskap2.antall_aksjer != null && totalt !== Number(selskap2.antall_aksjer)) varsler.push(`Aksjeeierboken viser ${totalt} aksjer, mens selskapet har ${selskap2.antall_aksjer} registrert. Rett dette f\xF8r protokollen brukes.`);
+  if (saker.some((s) => /vedtekt|kapital|fusjon|fisjon|oppløs/i.test(s.tittel))) varsler.push("Minst \xE9n sak ser ut til \xE5 kreve flertall som for vedtektsendring (to tredeler). Protokollen m\xE5 da vise stemmetallene, og vedtaket skal normalt meldes til Foretaksregisteret.");
+  const i = lag();
+  const faste = ["\xC5pning av m\xF8tet og opptak av fortegnelse over aksjeeiere som m\xF8ter", "Valg av m\xF8teleder og en person til \xE5 undertegne protokollen sammen med m\xF8teleder", "Godkjenning av innkalling og dagsorden"];
+  const innkalling = [
+    "INNKALLING TIL EKSTRAORDIN\xC6R GENERALFORSAMLING",
+    `${i.felt(selskap2.navn, "selskapets navn")}, org.nr. ${i.felt(orgnr2(selskap2.orgnr), "organisasjonsnummer")}`,
+    "",
+    `Styret innkaller til ekstraordin\xE6r generalforsamling ${i.felt(langDato(mote.dato), "m\xF8tedato")} kl. ${i.felt(mote.klokkeslett, "klokkeslett")}.`,
+    `Sted: ${i.felt(mote.sted, "m\xF8tested")}`,
+    ...mote.krevd_av ? ["", `Generalforsamlingen holdes etter krav fra ${mote.krevd_av}.`] : [],
+    "",
+    "Til behandling foreligger:",
+    ...faste.map((s, n) => `${n + 1}. ${s}`),
+    ...saker.length ? saker.map((s, n) => `${n + 4}. ${s.tittel}`) : [`4. ${i.felt(null, "saker til behandling")}`],
+    ...saker.flatMap((s, n) => ["", `Forslag til vedtak i sak ${n + 4}: ${i.felt(s.vedtak, `forslag til vedtak i sak ${n + 4}`)}`]),
+    "",
+    "Aksjeeiere som ikke kan m\xF8te, kan la seg representere ved fullmektig med skriftlig og datert fullmakt.",
+    "",
+    `${i.felt(mote.innkalt_dato ? langDato(mote.innkalt_dato) : null, "dato for innkallingen")}`,
+    `For styret i ${i.felt(selskap2.navn, "selskapets navn")}`,
+    `${i.felt(styreleder, "styreleder")}, styreleder`
+  ];
+  const p = lag();
+  const fortegnelse = eiere.length ? eiere.map((e2) => `   ${e2.navn}: ${e2.antall} aksjer`) : [`   ${p.felt(null, "aksjeeiere i aksjeeierboken")}`];
+  const protokoll = [
+    "PROTOKOLL FRA EKSTRAORDIN\xC6R GENERALFORSAMLING",
+    `${p.felt(selskap2.navn, "selskapets navn")}, org.nr. ${p.felt(orgnr2(selskap2.orgnr), "organisasjonsnummer")}`,
+    "",
+    `Ekstraordin\xE6r generalforsamling ble holdt ${p.felt(langDato(mote.dato), "m\xF8tedato")} kl. ${p.felt(mote.klokkeslett, "klokkeslett")}. Sted: ${p.felt(mote.sted, "m\xF8tested")}.`,
+    "",
+    "1. \xC5pning og fortegnelse over aksjeeiere",
+    `M\xF8tet ble \xE5pnet av ${p.felt(mote.apnet_av ?? styreleder, "hvem som \xE5pnet m\xF8tet")}. F\xF8lgende aksjeeiere var til stede eller representert:`,
+    ...fortegnelse,
+    ...eiere.length ? [`Til sammen var ${totalt} av ${p.felt(selskap2.antall_aksjer, "antall aksjer i selskapet")} aksjer representert. Fortegnelsen forutsetter at alle aksjeeierne m\xF8tte. Rett den hvis noen var frav\xE6rende.`] : [],
+    "",
+    "2. Valg av m\xF8teleder og medundertegner",
+    `${p.felt(mote.moteleder ?? styreleder, "m\xF8teleder")} ble valgt til m\xF8teleder. ${p.felt(mote.medundertegner, "person til \xE5 undertegne protokollen sammen med m\xF8teleder")} ble valgt til \xE5 undertegne protokollen sammen med m\xF8teleder.`,
+    "",
+    "3. Godkjenning av innkalling og dagsorden",
+    "Innkalling og dagsorden ble godkjent.",
+    ...saker.length ? saker.flatMap((s, n) => ["", `${n + 4}. ${s.tittel}`, `Vedtak: ${p.felt(s.vedtak, `vedtak i sak ${n + 4}`)}`]) : ["", `4. ${p.felt(null, "saker til behandling")}`],
+    "",
+    mote.enstemmig ? "Alle vedtak var enstemmige." : p.felt(null, "stemmetall for vedtakene"),
+    "",
+    "Det var ikke flere saker til behandling. M\xF8tet ble hevet.",
+    "",
+    `M\xF8teleder: ${p.felt(mote.moteleder ?? styreleder, "m\xF8teleder")}   Signatur: ____________________`,
+    `Medundertegner: ${p.felt(mote.medundertegner, "person til \xE5 undertegne protokollen sammen med m\xF8teleder")}   Signatur: ____________________`
+  ];
+  return {
+    organ: "ekstraordinaer_generalforsamling",
+    varsler,
+    siste_innkalling: sisteInnkalling,
+    tittel: `Protokoll fra ekstraordin\xE6r generalforsamling${mote.dato ? ` ${langDato(mote.dato)}` : ""}`,
+    innkalling: { tekst: innkalling.join("\n"), mangler: unike(i.mangler) },
+    protokoll: { tekst: protokoll.join("\n"), mangler: unike(p.mangler) }
+  };
+}
+
 // app/src/visning.js
 var e = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-var MND = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"];
+var MND2 = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"];
 function dato(v, medAar = true) {
   if (!v) return "";
   const d = v instanceof Date ? v : new Date(v);
-  return `${d.getUTCDate()}. ${MND[d.getUTCMonth()]}${medAar ? " " + d.getUTCFullYear() : ""}`;
+  return `${d.getUTCDate()}. ${MND2[d.getUTCMonth()]}${medAar ? " " + d.getUTCFullYear() : ""}`;
 }
-var orgnr = (v) => String(v).replace(/^(\d{3})(\d{3})(\d{3})$/, "$1 $2 $3");
+var orgnr3 = (v) => String(v).replace(/^(\d{3})(\d{3})(\d{3})$/, "$1 $2 $3");
 var tall = (v) => Number(v).toLocaleString("nb-NO").replace(/\u00a0|\u202f/g, " ");
 var flertall = (n, en, flere) => `${n} ${n === 1 ? en : flere}`;
 var TALLORD = ["Ingen", "Ett", "To", "Tre", "Fire", "Fem", "Seks", "Sju", "\xC5tte", "Ni", "Ti"];
@@ -415,7 +680,7 @@ function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null
 <thead><tr><th scope="col" style="width: 34%">Selskap</th><th scope="col" style="width: 26%">Din rolle</th><th scope="col" style="width: 22%">Status</th><th scope="col" style="width: 18%">Neste frist</th></tr></thead>
 <tbody>${selskaper.map((s) => {
     const [tekst2, type] = statusForSelskap(s);
-    return `<tr><th scope="row"><a class="selskapslenke" href="#/selskap/${e(s.id)}${s.bare_aksjonaer ? "/arkiv" : ""}">${e(s.navn)}</a><div class="dempet normal">${e(orgnr(s.orgnr))}</div></th><td>${e(minRolle(s))}</td><td>${chip(tekst2, type)}</td><td>${e(dato(s.neste_frist))}</td></tr>`;
+    return `<tr><th scope="row"><a class="selskapslenke" href="#/selskap/${e(s.id)}${s.bare_aksjonaer ? "/arkiv" : ""}">${e(s.navn)}</a><div class="dempet normal">${e(orgnr3(s.orgnr))}</div></th><td>${e(minRolle(s))}</td><td>${chip(tekst2, type)}</td><td>${e(dato(s.neste_frist))}</td></tr>`;
   }).join("")}</tbody></table></div>`;
   return `${testbanner()}${enkelTopp(meg2)}<main class="innhold smal">
 <section><h1>${e(overskrift)}</h1>${liste}</section>
@@ -487,7 +752,7 @@ function selskap({ meg: meg2, o, iDag = /* @__PURE__ */ new Date() }) {
   if (navn("regnskapsforer").length) rader.push(["Regnskapsf\xF8rer", null, navn("regnskapsforer").join(", "), ["I orden", "ok"], ""]);
   const alvor = [o.konkurs && "Selskapet er registrert som konkurs", o.under_avvikling && "Selskapet er under avvikling"].filter(Boolean);
   return `${testbanner()}${toppMeny(meg2, mitt(o), "Oversikt")}<main class="innhold">
-<div class="tittelrad"><div><h1>${e(o.navn)}</h1><p class="dempet">Org.nr. ${e(orgnr(o.orgnr))}.${hentet ? ` Hentet fra Br\xF8nn\xF8ysundregistrene ${e(`${hentet.getDate()}. ${MND[hentet.getMonth()]} ${hentet.getFullYear()}`)} kl. ${String(hentet.getHours()).padStart(2, "0")}.${String(hentet.getMinutes()).padStart(2, "0")}` : ""}</p></div></div>
+<div class="tittelrad"><div><h1>${e(o.navn)}</h1><p class="dempet">Org.nr. ${e(orgnr3(o.orgnr))}.${hentet ? ` Hentet fra Br\xF8nn\xF8ysundregistrene ${e(`${hentet.getDate()}. ${MND2[hentet.getMonth()]} ${hentet.getFullYear()}`)} kl. ${String(hentet.getHours()).padStart(2, "0")}.${String(hentet.getMinutes()).padStart(2, "0")}` : ""}</p></div></div>
 ${alvor.map((a) => `<p class="alvor" role="alert">${e(a)}</p>`).join("")}
 ${banner}
 <section><h2>Status p\xE5 selskapet</h2>
@@ -498,27 +763,27 @@ ${banner}
 <ol class="frister">${frister(o, iDag).map((f) => `<li><div class="frist-dato">${e(dato(f.dato))}</div>${f.sti ? `<a href="${base}/${f.sti}">${e(f.tekst)}</a>` : `<div class="morkdempet">${e(f.tekst)}</div>`}</li>`).join("")}</ol></section>
 </main>`;
 }
-var kr = (v) => `${tall(v)} kr`;
+var kr2 = (v) => `${tall(v)} kr`;
 function hendelseTekst(h) {
   const n = h.antall ? flertall(Number(h.antall), "aksje", "aksjer") : "";
   const nr = h.fra_nr ? ` (nr. ${h.fra_nr === h.til_nr ? h.fra_nr : `${h.fra_nr}\u2013${h.til_nr}`})` : "";
   if (h.type === "stiftelse") return ["Stiftelse", `${n} tegnet av ${(h.tegnere ?? []).join(", ")}`];
-  if (h.type === "overdragelse") return ["Overdragelse", `${n}${nr} fra ${h.fra} til ${h.til}${h.vederlag ? `, vederlag ${kr(h.vederlag)}` : ""}`];
-  if (h.type === "kapitalforhoyelse") return ["Kapitalforh\xF8yelse", `${n}${nr} tegnet av ${(h.tegnere ?? []).join(", ")}${h.tegningskurs ? `, tegningskurs ${kr(h.tegningskurs)} per aksje` : ""}`];
-  if (h.type === "utbytte") return ["Utbytte", `${kr(h.belop_per_aksje)} per aksje`];
+  if (h.type === "overdragelse") return ["Overdragelse", `${n}${nr} fra ${h.fra} til ${h.til}${h.vederlag ? `, vederlag ${kr2(h.vederlag)}` : ""}`];
+  if (h.type === "kapitalforhoyelse") return ["Kapitalforh\xF8yelse", `${n}${nr} tegnet av ${(h.tegnere ?? []).join(", ")}${h.tegningskurs ? `, tegningskurs ${kr2(h.tegningskurs)} per aksje` : ""}`];
+  if (h.type === "utbytte") return ["Utbytte", `${kr2(h.belop_per_aksje)} per aksje`];
   return [h.type, ""];
 }
 function aksjeeierbok({ meg: meg2, o, bok, feil = null, melding = null }) {
   const avvik = bok.kontroll.filter((k) => k.kode !== "tom");
   const tom = !Number(bok.aksjer);
   return `${testbanner()}${toppMeny(meg2, mitt(o), "Aksjeeierbok")}<main class="innhold">
-<div class="tittelrad"><div><h1>Aksjeeierbok</h1><p class="dempet">${e(o.navn)}. ${tom ? "Ikke opprettet enn\xE5." : `${e(flertall(Number(bok.aksjer), "aksje", "aksjer"))} \xE0 ${e(kr(bok.palydende))}, fordelt p\xE5 ${e(flertall(bok.eiere.length, "eier", "eiere"))}.`}</p></div>
+<div class="tittelrad"><div><h1>Aksjeeierbok</h1><p class="dempet">${e(o.navn)}. ${tom ? "Ikke opprettet enn\xE5." : `${e(flertall(Number(bok.aksjer), "aksje", "aksjer"))} \xE0 ${e(kr2(bok.palydende))}, fordelt p\xE5 ${e(flertall(bok.eiere.length, "eier", "eiere"))}.`}</p></div>
 ${tom ? "" : avvik.length ? chip("Avvik mot Br\xF8nn\xF8ysund", "feil") : chip("Stemmer med Foretaksregisteret", "ok")}</div>
 ${avvik.map((k) => `<p class="alvor" role="alert">${e(k.tekst)}. Avviket forsvinner n\xE5r endringen er registrert i Foretaksregisteret.</p>`).join("")}
 ${tom ? `<div class="kort tomt"><p>Aksjeeierboken er ikke opprettet. Portalen kan ikke fylle ut aksjon\xE6rregisteroppgaven f\xF8r den finnes.</p></div>` : `<section><h2>Aksjon\xE6rer i dag</h2>
 <div class="kort rull"><table class="t" style="min-width: 760px">
 <thead><tr><th scope="col" style="width: 34%">Aksjon\xE6r</th><th scope="col" style="width: 24%">Aksjenummer</th><th scope="col" class="hoyre" style="width: 12%">Antall</th><th scope="col" class="hoyre" style="width: 12%">Andel</th><th scope="col" style="width: 18%">Eier siden</th></tr></thead>
-<tbody>${bok.eiere.map((a) => `<tr><th scope="row">${e(a.navn)}<div class="dempet normal">${a.type === "selskap" ? `Org.nr. ${e(orgnr(a.orgnr))}` : "Privatperson"}</div></th><td>${e(a.aksjenummer)}</td><td class="hoyre">${e(tall(a.antall))}</td><td class="hoyre">${e(String(Number(a.andel)).replace(".", ","))} %</td><td>${e(dato(a.forste_erverv))}</td></tr>`).join("")}</tbody></table></div></section>
+<tbody>${bok.eiere.map((a) => `<tr><th scope="row">${e(a.navn)}<div class="dempet normal">${a.type === "selskap" ? `Org.nr. ${e(orgnr3(a.orgnr))}` : "Privatperson"}</div></th><td>${e(a.aksjenummer)}</td><td class="hoyre">${e(tall(a.antall))}</td><td class="hoyre">${e(String(Number(a.andel)).replace(".", ","))} %</td><td>${e(dato(a.forste_erverv))}</td></tr>`).join("")}</tbody></table></div></section>
 <section><h2>Historikk</h2>
 <div class="kort rull"><table class="t" style="min-width: 640px">
 <thead><tr><th scope="col" style="width: 22%">Dato</th><th scope="col" style="width: 24%">Hendelse</th><th scope="col" style="width: 54%">Hva som skjedde</th></tr></thead>
@@ -581,13 +846,13 @@ ${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
   return `${topp}
 <div class="tittelrad"><div><h1>Aksjon\xE6rregisteroppgaven ${e(f.periode)}</h1><p class="dempet">${e(o.navn)}. Fylt ut av portalen fra aksjeeierboken. Frist ${e(dato(f.frist))}.${f.kontrollert_av ? ` Kontrollert av ${e(f.kontrollert_av)}.` : ""}</p></div>${statuschip}</div>
 <section><h2>Selskapet</h2>
-<dl class="fakta"><div><dt>Aksjekapital</dt><dd>${d.selskap.aksjekapital == null ? "Ikke hentet" : e(kr(d.selskap.aksjekapital))}</dd></div><div><dt>Antall aksjer</dt><dd>${e(tall(d.selskap.antall_aksjer_bok))}</dd></div><div><dt>P\xE5lydende</dt><dd>${d.selskap.palydende == null ? "Ikke hentet" : e(kr(d.selskap.palydende))}</dd></div><div><dt>Utbytte per aksje</dt><dd>${d.utbytte_per_aksje == null ? "Ikke f\xF8rt" : e(kr(d.utbytte_per_aksje))}</dd></div></dl></section>
+<dl class="fakta"><div><dt>Aksjekapital</dt><dd>${d.selskap.aksjekapital == null ? "Ikke hentet" : e(kr2(d.selskap.aksjekapital))}</dd></div><div><dt>Antall aksjer</dt><dd>${e(tall(d.selskap.antall_aksjer_bok))}</dd></div><div><dt>P\xE5lydende</dt><dd>${d.selskap.palydende == null ? "Ikke hentet" : e(kr2(d.selskap.palydende))}</dd></div><div><dt>Utbytte per aksje</dt><dd>${d.utbytte_per_aksje == null ? "Ikke f\xF8rt" : e(kr2(d.utbytte_per_aksje))}</dd></div></dl></section>
 <section><h2>Aksjon\xE6rer</h2>
 <div class="kort rull"><table class="t" style="min-width: 720px">
 <thead><tr><th scope="col" style="width: 36%">Aksjon\xE6r</th><th scope="col" class="hoyre" style="width: 16%">1. januar</th><th scope="col" class="hoyre" style="width: 16%">31. desember</th><th scope="col" class="hoyre" style="width: 14%">Endring</th><th scope="col" style="width: 18%">Aksjenummer</th></tr></thead>
-<tbody>${d.aksjonaerer.map((a) => `<tr><th scope="row">${e(a.navn)}<div class="dempet normal">${a.type === "selskap" ? `Org.nr. ${e(orgnr(a.orgnr))}` : a.har_fodselsnummer ? "F\xF8dselsnummer registrert" : "F\xF8dselsnummer mangler"}</div></th><td class="hoyre">${e(tall(a.antall_start))}</td><td class="hoyre">${e(tall(a.antall_slutt))}</td><td class="hoyre">${endring(a) === 0 ? "Ingen" : (endring(a) > 0 ? "+" : "\u2212") + e(tall(Math.abs(endring(a))))}</td><td>${e(a.aksjenummer_slutt ?? "")}</td></tr>`).join("")}</tbody></table></div></section>
+<tbody>${d.aksjonaerer.map((a) => `<tr><th scope="row">${e(a.navn)}<div class="dempet normal">${a.type === "selskap" ? `Org.nr. ${e(orgnr3(a.orgnr))}` : a.har_fodselsnummer ? "F\xF8dselsnummer registrert" : "F\xF8dselsnummer mangler"}</div></th><td class="hoyre">${e(tall(a.antall_start))}</td><td class="hoyre">${e(tall(a.antall_slutt))}</td><td class="hoyre">${endring(a) === 0 ? "Ingen" : (endring(a) > 0 ? "+" : "\u2212") + e(tall(Math.abs(endring(a))))}</td><td>${e(a.aksjenummer_slutt ?? "")}</td></tr>`).join("")}</tbody></table></div></section>
 <section><h2>Hendelser i ${e(f.periode)}</h2>
-${d.hendelser.length ? `<ul class="liste kort tomt">${d.hendelser.map((h) => `<li><strong>${e(dato(h.dato))}:</strong> ${e({ overdragelse: "Overdragelse", kapitalforhoyelse: "Kapitalforh\xF8yelse", utbytte: "Utbytte", stiftelse: "Stiftelse" }[h.type] ?? h.type)}${h.data?.antall ? `, ${e(flertall(Number(h.data.antall), "aksje", "aksjer"))}` : ""}${h.data?.nye_aksjer ? `, ${e(flertall(Number(h.data.nye_aksjer), "ny aksje", "nye aksjer"))}` : ""}${h.data?.belop_per_aksje ? `, ${e(kr(h.data.belop_per_aksje))} per aksje` : ""}</li>`).join("")}</ul>` : `<div class="kort tomt"><p>Ingen hendelser er f\xF8rt i ${e(f.periode)}.</p></div>`}</section>
+${d.hendelser.length ? `<ul class="liste kort tomt">${d.hendelser.map((h) => `<li><strong>${e(dato(h.dato))}:</strong> ${e({ overdragelse: "Overdragelse", kapitalforhoyelse: "Kapitalforh\xF8yelse", utbytte: "Utbytte", stiftelse: "Stiftelse" }[h.type] ?? h.type)}${h.data?.antall ? `, ${e(flertall(Number(h.data.antall), "aksje", "aksjer"))}` : ""}${h.data?.nye_aksjer ? `, ${e(flertall(Number(h.data.nye_aksjer), "ny aksje", "nye aksjer"))}` : ""}${h.data?.belop_per_aksje ? `, ${e(kr2(h.data.belop_per_aksje))} per aksje` : ""}</li>`).join("")}</ul>` : `<div class="kort tomt"><p>Ingen hendelser er f\xF8rt i ${e(f.periode)}.</p></div>`}</section>
 <section><h2>Portalens kontroller</h2>
 <ul class="kontroller">${d.kontroller.map((k) => `<li><span class="kontroll-merke ${k.ok === true ? "ja" : k.ok === false ? "nei" : "spm"}" aria-hidden="true">${k.ok === true ? "\u2713" : k.ok === false ? "!" : "?"}</span><div><div class="kontroll-tittel">${e(k.tittel)}</div><div class="dempet">${e(k.detalj)}</div></div></li>`).join("")}</ul></section>
 ${handling}
@@ -652,12 +917,12 @@ function personerOgTilgang({ meg: meg2, o, t, byraer = [], feil = null }) {
 <section><h2>Fullmakter til regnskapsbyr\xE5</h2>
 ${aktive.length ? `<div class="kort rull"><table class="t" style="min-width: 820px">
 <thead><tr><th scope="col" style="width: 26%">Byr\xE5</th><th scope="col" style="width: 26%">Gjelder</th><th scope="col" style="width: 22%">Hva byr\xE5et kan</th><th scope="col" style="width: 16%">Gitt av</th><th scope="col" style="width: 10%"><span class="skjult">Handling</span></th></tr></thead>
-<tbody>${aktive.map((f) => `<tr><th scope="row">${e(f.byra)}<div class="dempet normal">${e(orgnr(f.orgnr))}</div></th><td>${e(oppg(f))}${f.gyldig_til ? `<div class="dempet">Til ${e(dato(f.gyldig_til))}</div>` : ""}</td><td>${f.bare_forberede ? "Forberede. Dere bekrefter selv." : "Forberede og bekrefte"}</td><td>${e(f.signert_av ?? "")}<div class="dempet">${e(dato(f.signert_tid))}</div></td><td>${t.kan_gi_fullmakt ? `<button type="button" class="lenkeknapp" data-trekk="${e(f.id)}">Trekk</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="kort tomt"><p>Ingen byr\xE5 har fullmakt n\xE5.</p></div>`}
+<tbody>${aktive.map((f) => `<tr><th scope="row">${e(f.byra)}<div class="dempet normal">${e(orgnr3(f.orgnr))}</div></th><td>${e(oppg(f))}${f.gyldig_til ? `<div class="dempet">Til ${e(dato(f.gyldig_til))}</div>` : ""}</td><td>${f.bare_forberede ? "Forberede. Dere bekrefter selv." : "Forberede og bekrefte"}</td><td>${e(f.signert_av ?? "")}<div class="dempet">${e(dato(f.signert_tid))}</div></td><td>${t.kan_gi_fullmakt ? `<button type="button" class="lenkeknapp" data-trekk="${e(f.id)}">Trekk</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="kort tomt"><p>Ingen byr\xE5 har fullmakt n\xE5.</p></div>`}
 ${tidligere.length ? `<p class="dempet fot">Tidligere fullmakter: ${tidligere.map((f) => `${e(f.byra)} (${f.trukket_tid ? `trukket ${e(dato(f.trukket_tid))}` : `utl\xF8p ${e(dato(f.gyldig_til))}`})`).join(", ")}.</p>` : ""}
 </section>
 ${t.kan_gi_fullmakt ? `<section><form class="skjema kort" data-skjema="fullmakt" style="max-width: 640px"><fieldset><legend>Gi fullmakt</legend>
 ${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
-<label class="felt"><span>Byr\xE5</span><select name="orgnr" required>${byraer.map((b) => `<option value="${e(b.orgnr)}">${e(b.navn)} (${e(orgnr(b.orgnr))})</option>`).join("")}</select></label>
+<label class="felt"><span>Byr\xE5</span><select name="orgnr" required>${byraer.map((b) => `<option value="${e(b.orgnr)}">${e(b.navn)} (${e(orgnr3(b.orgnr))})</option>`).join("")}</select></label>
 <label class="felt"><span>Oppgave</span><select name="omfang" required><option value="aksjonaerregisteroppgave">Aksjon\xE6rregisteroppgaven</option><option value="arsregnskap">\xC5rsregnskapet</option><option value="registermelding">Registermeldinger til Br\xF8nn\xF8ysund</option></select></label>
 <label class="felt"><span>Hva byr\xE5et kan</span><select name="niva" required><option value="forberede">Forberede. Vi bekrefter selv.</option><option value="bekrefte">Forberede og bekrefte p\xE5 v\xE5re vegne</option></select></label>
 <label class="felt smalt"><span>Gjelder til (valgfritt)</span><input name="gyldig_til" type="date"></label>
@@ -759,6 +1024,7 @@ function moter({ meg: meg2, o, felt = {}, res = null, idag: idag2 = "" }) {
   const forrige = idag2 ? String(Number(idag2.slice(0, 4)) - 1) : "";
   return `${testbanner()}${toppMeny(meg2, mitt(o), "M\xF8ter og protokoller")}<main class="innhold">
 <div class="tittelrad"><div><h1>Ordin\xE6r generalforsamling</h1><p class="dempet">${e(o.navn)}. Portalen skriver innkalling og protokoll fra selskapets opplysninger og aksjeeierboken.</p></div></div>
+${motefaner(o, "")}
 <section><form class="skjema kort" data-skjema="generalforsamling"><fieldset><legend>M\xF8tet</legend>
 <div class="feltrad"><label class="felt smalt"><span>Regnskaps\xE5r</span><input name="ar" inputmode="numeric" value="${v("ar", forrige)}"></label><label class="felt"><span>M\xF8tedato</span><input name="dato" type="date" value="${v("dato")}"></label><label class="felt smalt"><span>Klokkeslett</span><input name="klokkeslett" value="${v("klokkeslett")}" placeholder="10.00" autocomplete="off"></label></div>
 <label class="felt"><span>M\xF8tested</span><input name="sted" value="${v("sted")}" autocomplete="off"></label>
@@ -771,6 +1037,72 @@ ${!res ? "" : `${res.varsler.length ? `<section><h2>Dette b\xF8r du se p\xE5</h2
 <p class="morkdempet">${res.siste_innkalling ? `Innkallingen b\xF8r v\xE6re sendt senest ${e(dato(res.siste_innkalling))}. ` : ""}Tekstene er utkast fra portalen. Frister og innhold er ikke kontrollert mot lovteksten eller av jurist, og ingenting er sendt eller signert.</p>
 ${utkast("Utkast til innkalling", res.innkalling)}
 ${utkast("Utkast til protokoll", res.protokoll, lagreSkjema("gf-protokoll", res.protokoll, o.kan_redigere))}`}
+</main>`;
+}
+var MOTEFANER = [["", "Ordin\xE6r generalforsamling"], ["eogf", "Ekstraordin\xE6r generalforsamling"], ["styre", "Styrem\xF8te"]];
+var motefaner = (o, valgt) => `<nav class="filter" aria-label="M\xF8tetype">${MOTEFANER.map(([id, navn]) => `<a class="filterknapp" href="#/selskap/${e(o.id)}/moter${id ? "/" + id : ""}"${id === valgt ? ' aria-current="page"' : ""}>${e(navn)}</a>`).join("")}</nav>`;
+var styremedlemmer = (o) => [...new Set((o.roller ?? []).filter((r) => r.type === "styreleder" || r.type === "styremedlem").map((r) => r.navn))];
+function moteGrunnlagFraSkjema(f, o, bok, idag2) {
+  return {
+    selskap: { navn: o.navn, orgnr: o.orgnr, antall_aksjer: o.antall_aksjer },
+    roller: o.roller ?? [],
+    eiere: (bok?.eiere ?? []).map((x) => ({ navn: x.navn, antall: Number(x.antall) })),
+    mote: {
+      nummer: /^\d+$/.test(f.nummer ?? "") ? Number(f.nummer) : void 0,
+      dato: f.dato || void 0,
+      klokkeslett: f.klokkeslett || void 0,
+      sted: f.sted || void 0,
+      moteleder: f.moteleder || void 0,
+      medundertegner: f.medundertegner || void 0,
+      innkalt_dato: f.innkalt_dato || void 0,
+      til_stede: tolkNavn(f.til_stede),
+      krevd_av: f.krevd_av || void 0,
+      enstemmig: f.enstemmig === "ja"
+    },
+    saker: tolkSaker(f.saker),
+    idag: idag2
+  };
+}
+var moteResultat = (o, res, kilde, kanLagre, ikkeLagreTekst) => !res ? "" : `${res.varsler.length ? `<section><h2>Dette b\xF8r du se p\xE5</h2><ul class="kontroller">${res.varsler.map((x) => `<li><span class="kontroll-merke nei" aria-hidden="true">!</span><div><div class="mangeltekst">${e(x)}</div></div></li>`).join("")}</ul></section>` : ""}
+<p class="morkdempet">${res.siste_innkalling ? `Innkallingen b\xF8r v\xE6re sendt senest ${e(dato(res.siste_innkalling))}. ` : ""}${e(FORBEHOLD)}</p>
+${utkast("Utkast til innkalling", res.innkalling)}
+${utkast("Utkast til protokoll", res.protokoll, kanLagre ? lagreSkjema(kilde, res.protokoll, true) : `<p class="dempet fot">${e(ikkeLagreTekst)}</p>`)}`;
+var sakfelt = (v, hjelp) => `<label class="felt"><span>Saker, \xE9n per linje. Skriv vedtaket etter kolon.</span><textarea name="saker" rows="5" placeholder="${e(hjelp)}">${v("saker")}</textarea></label>`;
+var enstemmigFelt = (felt) => `<label class="felt"><span>Var vedtakene enstemmige?</span><select name="enstemmig"><option value="nei">Ikke avklart</option><option value="ja"${felt.enstemmig === "ja" ? " selected" : ""}>Ja</option></select></label>`;
+function styremoteSide({ meg: meg2, o, felt = {}, res = null }) {
+  const v = (k, standard = "") => e(felt[k] ?? standard);
+  const styreleder = (o.roller ?? []).find((r) => r.type === "styreleder")?.navn ?? "";
+  return `${testbanner()}${toppMeny(meg2, mitt(o), "M\xF8ter og protokoller")}<main class="innhold">
+<div class="tittelrad"><div><h1>Styrem\xF8te</h1><p class="dempet">${e(o.navn)}. Portalen skriver innkalling og protokoll fra styret i Br\xF8nn\xF8ysund og det du fyller inn.</p></div></div>
+${motefaner(o, "styre")}
+<section><form class="skjema kort" data-skjema="styremote"><fieldset><legend>M\xF8tet</legend>
+<div class="feltrad"><label class="felt smalt"><span>M\xF8te nr.</span><input name="nummer" inputmode="numeric" value="${v("nummer")}" autocomplete="off"></label><label class="felt"><span>M\xF8tedato</span><input name="dato" type="date" value="${v("dato")}"></label><label class="felt smalt"><span>Klokkeslett</span><input name="klokkeslett" value="${v("klokkeslett")}" placeholder="10.00" autocomplete="off"></label></div>
+<label class="felt"><span>M\xF8tested</span><input name="sted" value="${v("sted")}" autocomplete="off"></label>
+<div class="feltrad"><label class="felt"><span>M\xF8teleder</span><input name="moteleder" value="${v("moteleder", styreleder)}" autocomplete="off"></label><label class="felt"><span>Dato innkallingen sendes</span><input name="innkalt_dato" type="date" value="${v("innkalt_dato")}"></label></div>
+<label class="felt"><span>Til stede, med komma mellom navnene</span><input name="til_stede" value="${v("til_stede", styremedlemmer(o).join(", "))}" autocomplete="off"></label>
+${sakfelt(v, "Budsjett 2027: Budsjettet ble vedtatt slik det ble lagt fram.")}
+${enstemmigFelt(felt)}
+<p class="dempet">Styremedlemmene hentes fra Br\xF8nn\xF8ysund. De som st\xE5r som til stede, f\xF8res opp som signatarer i protokollen.</p>
+<div><button class="knapp primar">Lag innkalling og protokoll</button></div></fieldset></form></section>
+${moteResultat(o, res, "styre-protokoll", o.i_styret, "Bare styret kan lagre styreprotokoller.")}
+</main>`;
+}
+function eogfSide({ meg: meg2, o, felt = {}, res = null }) {
+  const v = (k, standard = "") => e(felt[k] ?? standard);
+  const styreleder = (o.roller ?? []).find((r) => r.type === "styreleder")?.navn ?? "";
+  return `${testbanner()}${toppMeny(meg2, mitt(o), "M\xF8ter og protokoller")}<main class="innhold">
+<div class="tittelrad"><div><h1>Ekstraordin\xE6r generalforsamling</h1><p class="dempet">${e(o.navn)}. Portalen skriver innkalling og protokoll fra selskapets opplysninger og aksjeeierboken.</p></div></div>
+${motefaner(o, "eogf")}
+<section><form class="skjema kort" data-skjema="eogf"><fieldset><legend>M\xF8tet</legend>
+<div class="feltrad"><label class="felt"><span>M\xF8tedato</span><input name="dato" type="date" value="${v("dato")}"></label><label class="felt smalt"><span>Klokkeslett</span><input name="klokkeslett" value="${v("klokkeslett")}" placeholder="10.00" autocomplete="off"></label><label class="felt"><span>Dato innkallingen sendes</span><input name="innkalt_dato" type="date" value="${v("innkalt_dato")}"></label></div>
+<label class="felt"><span>M\xF8tested</span><input name="sted" value="${v("sted")}" autocomplete="off"></label>
+<div class="feltrad"><label class="felt"><span>M\xF8teleder</span><input name="moteleder" value="${v("moteleder", styreleder)}" autocomplete="off"></label><label class="felt"><span>Undertegner sammen med m\xF8teleder</span><input name="medundertegner" value="${v("medundertegner")}" autocomplete="off"></label></div>
+<label class="felt"><span>Krevd av (kan st\xE5 tomt)</span><input name="krevd_av" value="${v("krevd_av")}" autocomplete="off"></label>
+${sakfelt(v, "Valg av nytt styremedlem: Kari Hansen ble valgt som styremedlem.")}
+${enstemmigFelt(felt)}
+<p class="dempet">Aksjeeierne hentes fra aksjeeierboken.</p>
+<div><button class="knapp primar">Lag innkalling og protokoll</button></div></fieldset></form></section>
+${moteResultat(o, res, "eogf-protokoll", o.kan_redigere, "Du har ikke myndighet til \xE5 lagre dokumenter for selskapet.")}
 </main>`;
 }
 var DOKSTATUS = { utkast: ["Utkast", "noytral"], til_signering: ["Til signering", "venter"], signert: ["Signert", "ok"], arkivert: ["Arkivert", "noytral"] };
@@ -825,8 +1157,8 @@ function arkivInnsyn(a) {
   if (a.bare_aksjonaer) return "Du ser arkivet som aksjon\xE6r: signerte protokoller fra generalforsamlingen og selskapets dokumenter. Styrets protokoller er bare for styret.";
   return "Du ser signerte protokoller fra generalforsamlingen og selskapets dokumenter. Styrets protokoller er bare for styret.";
 }
-var ramse = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} og ${l.at(-1)}`;
-var arkivStatus = (d) => d.status === "signert" && d.signatarer.length ? `Signert av ${ramse(d.signatarer.map((x) => x.navn))}` : d.status === "signert" || d.status === "arkivert" ? "Gjeldende" : d.status === "til_signering" ? `Til signering, ${signertAv(d)} har signert` : "Utkast";
+var ramse2 = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} og ${l.at(-1)}`;
+var arkivStatus = (d) => d.status === "signert" && d.signatarer.length ? `Signert av ${ramse2(d.signatarer.map((x) => x.navn))}` : d.status === "signert" || d.status === "arkivert" ? "Gjeldende" : d.status === "til_signering" ? `Til signering, ${signertAv(d)} har signert` : "Utkast";
 function arkiv({ meg: meg2, o, a, fane = "alle" }) {
   const valgt = ARKIVFANER[fane] ? fane : "alle";
   const synlige = Object.entries(ARKIVFANER).filter(([id, [, f]]) => id === "alle" || a.dokumenter.some(f) || id === "styre" && a.i_styret || id === "gf");
@@ -840,7 +1172,7 @@ function arkiv({ meg: meg2, o, a, fane = "alle" }) {
 ${rader.length ? ar.map((aar) => `<section><h2>${e(aar)}</h2><div class="kort"><ul class="tidslinje">${rader.filter((d) => String(d.dato).startsWith(aar)).map((d) => `<li>
 <div class="tidslinje-dato">${e(dato(d.dato, false))}</div>
 <div class="tidslinje-tekst"><a href="${base}/dok/${e(d.id)}">${e(d.tittel)}</a><div class="dempet">${e(arkivStatus(d))}</div></div>
-<div class="tidslinje-merke">${chip(ORGAN[d.organ] ?? d.organ, d.organ === "styre" ? "ok" : "noytral")}${d.status === "signert" || d.status === "arkivert" ? "" : " " + chip(...DOKSTATUS[d.status])}</div></li>`).join("")}</ul></div></section>`).join("") : `<div class="kort tomt"><p>${a.dokumenter.length ? "Ingen dokumenter under dette organet." : "Det ligger ingen dokumenter i arkivet som du har innsyn i."}</p>${a.kan_redigere ? `<p><a href="#/selskap/${e(o.id)}/moter">Lag protokoll for ordin\xE6r generalforsamling</a></p>` : ""}</div>`}
+<div class="tidslinje-merke">${chip(ORGAN[d.organ] ?? d.organ, d.organ === "styre" ? "ok" : "noytral")}</div></li>`).join("")}</ul></div></section>`).join("") : `<div class="kort tomt"><p>${a.dokumenter.length ? "Ingen dokumenter under dette organet." : "Det ligger ingen dokumenter i arkivet som du har innsyn i."}</p>${a.kan_redigere ? `<p><a href="#/selskap/${e(o.id)}/moter">Lag protokoll for ordin\xE6r generalforsamling</a></p>` : ""}</div>`}
 </main>`;
 }
 function arkivDokument({ meg: meg2, o, a, d }) {
@@ -933,13 +1265,13 @@ function selskapskort({ o, s, kart, selskaper }) {
   const styre = (o.roller ?? []).map((r) => `${r.navn}, ${(ROLLE[r.type] ?? r.type).toLowerCase()}`);
   const rad = (dt, dd) => dd ? `<div><dt>${e(dt)}</dt><dd>${dd}</dd></div>` : "";
   return `<section id="selskapskort" aria-label="Selskapskort"><div class="kort selskapskort">
-<div class="selskapskort-topp"><div><h2>${e(o.navn)}</h2><p class="dempet">Org.nr. ${e(orgnr(o.orgnr))} \xB7 ${e(minRolle(s) || "Innsyn")}</p></div><div>${chip(tekst2, type)}</div></div>
+<div class="selskapskort-topp"><div><h2>${e(o.navn)}</h2><p class="dempet">Org.nr. ${e(orgnr3(o.orgnr))} \xB7 ${e(minRolle(s) || "Innsyn")}</p></div><div>${chip(tekst2, type)}</div></div>
 <dl class="kortfakta">
-${rad("Eies av", eiere.length ? e(ramse(eiere)) : s.bare_aksjonaer ? "" : "Ingen aksjer er f\xF8rt i aksjeeierboken")}
-${rad("Eier aksjer i", eier.length ? e(ramse(eier)) : "")}
+${rad("Eies av", eiere.length ? e(ramse2(eiere)) : s.bare_aksjonaer ? "" : "Ingen aksjer er f\xF8rt i aksjeeierboken")}
+${rad("Eier aksjer i", eier.length ? e(ramse2(eier)) : "")}
 ${rad("Aksjekapital", o.aksjekapital != null ? `${e(tall(o.aksjekapital))} kroner fordelt p\xE5 ${e(tall(o.antall_aksjer))} aksjer` : "")}
 ${rad("Stiftet", o.stiftelsesdato ? e(dato(o.stiftelsesdato)) : "")}
-${rad("Styre og ledelse", styre.length ? e(ramse(styre)) : "")}
+${rad("Styre og ledelse", styre.length ? e(ramse2(styre)) : "")}
 ${rad("Neste frist", s.neste_frist ? e(dato(s.neste_frist)) : "")}
 </dl>
 <div class="selskapskort-knapper">${s.bare_aksjonaer ? "" : `<a class="knapp primar" href="#/selskap/${e(o.id)}">\xC5pne selskapet</a>`}<a class="knapp ${s.bare_aksjonaer ? "primar" : "sekundar"}" href="#/selskap/${e(o.id)}/arkiv">Arkiv</a>${s.bare_aksjonaer ? "" : `<a class="knapp sekundar" href="#/selskap/${e(o.id)}/aksjeeierbok">Aksjeeierbok</a>`}</div>
@@ -980,7 +1312,7 @@ ${rader.length ? `<div class="kort rull"><table class="t" style="min-width: 880p
 <tbody>${rader.map((k) => {
     const [tekst2, type] = KLIENTSTATUS[k.status] ?? [k.status, "noytral"];
     return `<tr><td>${k.status === "kontroll" ? `<input type="checkbox" class="hake" data-velg="${e(k.forslag_id)}" aria-label="Kontrollert: ${e(k.navn)}"${valgt.includes(k.forslag_id) ? " checked" : ""}>` : ""}</td>
-<th scope="row"><a class="selskapslenke" href="#/selskap/${e(k.selskap_id)}">${e(k.navn)}</a><div class="dempet normal">${e(orgnr(k.orgnr))}</div></th><td>${k.hvem_bekrefter === "byraet" ? "Byr\xE5et p\xE5 fullmakt" : "Kunden"}</td><td>${chip(tekst2, type)}</td><td>${e(k.notat.charAt(0).toUpperCase() + k.notat.slice(1))}</td></tr>`;
+<th scope="row"><a class="selskapslenke" href="#/selskap/${e(k.selskap_id)}">${e(k.navn)}</a><div class="dempet normal">${e(orgnr3(k.orgnr))}</div></th><td>${k.hvem_bekrefter === "byraet" ? "Byr\xE5et p\xE5 fullmakt" : "Kunden"}</td><td>${chip(tekst2, type)}</td><td>${e(k.notat.charAt(0).toUpperCase() + k.notat.slice(1))}</td></tr>`;
   }).join("")}</tbody></table></div>` : `<div class="kort tomt"><p>${klienter.length ? "Ingen klienter i dette utvalget." : "Byr\xE5et har ingen klienter med fullmakt enn\xE5."}</p></div>`}
 </section></main>`;
 }
@@ -1446,13 +1778,13 @@ function kravsjekk(utkast2) {
 }
 
 // src/protokoll.mjs
-var MND2 = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"];
+var MND3 = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"];
 var dato2 = (d) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d ?? "");
-  return m ? `${Number(m[3])}. ${MND2[Number(m[2]) - 1]} ${m[1]}` : null;
+  return m ? `${Number(m[3])}. ${MND3[Number(m[2]) - 1]} ${m[1]}` : null;
 };
-var kr2 = (n) => Number.isFinite(n) ? `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} kr` : null;
-var orgnr2 = (o) => /^\d{9}$/.test(o ?? "") ? `${o.slice(0, 3)} ${o.slice(3, 6)} ${o.slice(6)}` : null;
+var kr3 = (n) => Number.isFinite(n) ? `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} kr` : null;
+var orgnr4 = (o) => /^\d{9}$/.test(o ?? "") ? `${o.slice(0, 3)} ${o.slice(3, 6)} ${o.slice(6)}` : null;
 var BEKREFTER = { revisor: "revisor", bank: "en finansinstitusjon", advokat: "en advokat", regnskapsforer: "en autorisert regnskapsf\xF8rer" };
 function protokollKapitalforhoyelse(utkast2) {
   const m = utkast2?.mote ?? {}, v = utkast2?.vedtak ?? {}, s = utkast2?.selskap ?? {};
@@ -1471,7 +1803,7 @@ function protokollKapitalforhoyelse(utkast2) {
   const fortrinn = v.fortrinnsrett === "brukes" ? "Aksjeeierne har fortrinnsrett til de nye aksjene i samme forhold som de fra f\xF8r eier aksjer i selskapet." : v.fortrinnsrett === "fravikes" ? `Aksjeeiernes fortrinnsrett etter aksjeloven \xA7 10-4 fravikes. Begrunnelse: ${felt(v.fortrinnsrett_begrunnelse, "begrunnelse for \xE5 fravike fortrinnsretten")}` : felt(null, "om fortrinnsretten brukes eller fravikes");
   const linjer = [
     "PROTOKOLL FRA GENERALFORSAMLING",
-    `${felt(m.selskap, "selskapets navn")}, org.nr. ${felt(orgnr2(m.orgnr), "organisasjonsnummer")}`,
+    `${felt(m.selskap, "selskapets navn")}, org.nr. ${felt(orgnr4(m.orgnr), "organisasjonsnummer")}`,
     "",
     `Den ${felt(dato2(m.dato), "dato for beslutningen")} ble det truffet beslutning av generalforsamlingen uten m\xF8te, etter reglene om forenklet generalforsamling i aksjeloven \xA7 5-7.`,
     "",
@@ -1484,15 +1816,15 @@ function protokollKapitalforhoyelse(utkast2) {
     "",
     "Generalforsamlingen traff f\xF8lgende vedtak:",
     "",
-    `1. Aksjekapitalen forh\xF8yes med ${felt(kr2(v.belop), "bel\xF8pet aksjekapitalen forh\xF8yes med")}, fra ${felt(kr2(s.aksjekapital), "aksjekapital f\xF8r forh\xF8yelsen")} til ${felt(kr2(v.ny_aksjekapital), "ny aksjekapital")}, ved utstedelse av ${felt(v.antall_nye_aksjer, "antall nye aksjer")} nye aksjer.`,
-    `2. Aksjenes p\xE5lydende er ${felt(kr2(v.palydende), "p\xE5lydende")}.`,
-    `3. Det skal betales ${felt(kr2(v.tegningskurs), "tegningskurs")} for hver aksje${overkurs > 0 ? `, hvorav ${kr2(overkurs)} er overkurs` : ""}. Samlet innskudd er ${felt(kr2(innskudd), "samlet innskudd")}.`,
+    `1. Aksjekapitalen forh\xF8yes med ${felt(kr3(v.belop), "bel\xF8pet aksjekapitalen forh\xF8yes med")}, fra ${felt(kr3(s.aksjekapital), "aksjekapital f\xF8r forh\xF8yelsen")} til ${felt(kr3(v.ny_aksjekapital), "ny aksjekapital")}, ved utstedelse av ${felt(v.antall_nye_aksjer, "antall nye aksjer")} nye aksjer.`,
+    `2. Aksjenes p\xE5lydende er ${felt(kr3(v.palydende), "p\xE5lydende")}.`,
+    `3. Det skal betales ${felt(kr3(v.tegningskurs), "tegningskurs")} for hver aksje${overkurs > 0 ? `, hvorav ${kr3(overkurs)} er overkurs` : ""}. Samlet innskudd er ${felt(kr3(innskudd), "samlet innskudd")}.`,
     `4. De nye aksjene tegnes av: ${felt(tegnere.map((t) => `${t.navn}${Number.isFinite(t.antall) ? ` (${t.antall} aksjer)` : ""}`).join(", "), "hvem som tegner aksjene")}.`,
     `5. ${fortrinn}`,
     `6. Aksjene tegnes i denne protokollen innen ${felt(dato2(v.tegningsfrist), "tegningsfrist")}.`,
     `7. Innskuddet gj\xF8res opp i penger og betales til ${felt(v.innbetaling_til, "konto innskuddet betales til")} innen ${felt(dato2(v.innbetalingsfrist), "innbetalingsfrist")}.`,
     `8. De nye aksjene gir rett til utbytte fra og med regnskaps\xE5ret ${felt(v.utbytte_fra, "fra hvilket regnskaps\xE5r aksjene gir rett til utbytte")}.`,
-    `9. Vedtektenes bestemmelse om aksjekapitalen endres til: \xABSelskapets aksjekapital er ${felt(kr2(v.ny_aksjekapital), "ny aksjekapital")}, fordelt p\xE5 ${felt(nyttAntall, "antall aksjer etter forh\xF8yelsen")} aksjer, hver p\xE5lydende ${felt(kr2(v.palydende), "p\xE5lydende")}.\xBB`,
+    `9. Vedtektenes bestemmelse om aksjekapitalen endres til: \xABSelskapets aksjekapital er ${felt(kr3(v.ny_aksjekapital), "ny aksjekapital")}, fordelt p\xE5 ${felt(nyttAntall, "antall aksjer etter forh\xF8yelsen")} aksjer, hver p\xE5lydende ${felt(kr3(v.palydende), "p\xE5lydende")}.\xBB`,
     "",
     m.enstemmig ? "Vedtaket var enstemmig." : felt(null, "stemmetall for vedtaket"),
     "",
@@ -1505,112 +1837,6 @@ function protokollKapitalforhoyelse(utkast2) {
     "Dato og signatur: ____________________"
   ];
   return { tekst: linjer.join("\n"), mangler: [...new Set(mangler2)] };
-}
-
-// src/generalforsamling.mjs
-var MND3 = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"];
-var tolk = (d) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d ?? "");
-  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
-};
-var iso2 = (d) => d.toISOString().slice(0, 10);
-var langDato = (d) => {
-  const t = tolk(d);
-  return t ? `${t.getUTCDate()}. ${MND3[t.getUTCMonth()]} ${t.getUTCFullYear()}` : null;
-};
-var kr3 = (n) => Number.isFinite(n) ? `${n < 0 ? "\u2212" : ""}${String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} kr` : null;
-var orgnr3 = (o) => /^\d{9}$/.test(o ?? "") ? `${o.slice(0, 3)} ${o.slice(3, 6)} ${o.slice(6)}` : null;
-var INNKALLINGSDAGER = 7;
-function ordinaerGeneralforsamling({ selskap: selskap2 = {}, roller = [], eiere = [], ar, mote = {}, sak = {}, idag: idag2 = null } = {}) {
-  const lag = () => {
-    const mangler2 = [];
-    return { mangler: mangler2, felt: (v, navn) => {
-      if (v == null || v === "") {
-        mangler2.push(navn);
-        return `[mangler: ${navn}]`;
-      }
-      return v;
-    } };
-  };
-  const styreleder = roller.find((r) => r.type === "styreleder")?.navn ?? null;
-  const harRevisor = roller.some((r) => r.type === "revisor");
-  const revisor = roller.find((r) => r.type === "revisor")?.navn ?? null;
-  const totalt = eiere.reduce((s, e2) => s + (Number(e2.antall) || 0), 0);
-  const motedato = tolk(mote.dato);
-  const varsler = [];
-  const sisteInnkalling = motedato ? iso2(new Date(motedato.getTime() - INNKALLINGSDAGER * 864e5)) : null;
-  if (motedato && Number.isInteger(ar)) {
-    if (mote.dato > `${ar + 1}-06-30`) varsler.push(`M\xF8tedatoen er etter 30. juni ${ar + 1}, som er fristen for ordin\xE6r generalforsamling for regnskaps\xE5ret ${ar}.`);
-    if (mote.dato <= `${ar}-12-31`) varsler.push(`M\xF8tedatoen er f\xF8r regnskaps\xE5ret ${ar} er avsluttet.`);
-  }
-  if (sisteInnkalling && idag2 && idag2 > sisteInnkalling) varsler.push(`Innkallingen skulle v\xE6rt sendt senest ${langDato(sisteInnkalling)} for \xE5 rekke en ukes varsel.`);
-  if (selskap2.antall_aksjer != null && totalt !== Number(selskap2.antall_aksjer)) varsler.push(`Aksjeeierboken viser ${totalt} aksjer, mens selskapet har ${selskap2.antall_aksjer} registrert. Rett dette f\xF8r protokollen brukes.`);
-  if (Number.isFinite(sak.utbytte) && Number.isFinite(sak.arsresultat) && sak.utbytte > 0 && sak.arsresultat <= 0) varsler.push("Det foresl\xE5s utbytte selv om \xE5rsresultatet ikke er positivt. Styret m\xE5 vurdere om selskapet har fri egenkapital og forsvarlig likviditet.");
-  const saker = [
-    "\xC5pning av m\xF8tet og opptak av fortegnelse over aksjeeiere som m\xF8ter",
-    "Valg av m\xF8teleder og en person til \xE5 undertegne protokollen sammen med m\xF8teleder",
-    "Godkjenning av innkalling og dagsorden",
-    `Godkjenning av \xE5rsregnskapet for ${Number.isInteger(ar) ? ar : "[mangler: regnskaps\xE5r]"}, herunder disponering av \xE5rsresultatet`,
-    ...harRevisor ? ["Godkjenning av revisors godtgj\xF8relse"] : []
-  ];
-  const i = lag();
-  const innkalling = [
-    "INNKALLING TIL ORDIN\xC6R GENERALFORSAMLING",
-    `${i.felt(selskap2.navn, "selskapets navn")}, org.nr. ${i.felt(orgnr3(selskap2.orgnr), "organisasjonsnummer")}`,
-    "",
-    `Styret innkaller til ordin\xE6r generalforsamling ${i.felt(langDato(mote.dato), "m\xF8tedato")} kl. ${i.felt(mote.klokkeslett, "klokkeslett")}.`,
-    `Sted: ${i.felt(mote.sted, "m\xF8tested")}`,
-    "",
-    "Til behandling foreligger:",
-    ...saker.map((s, n) => `${n + 1}. ${s}`),
-    "",
-    `Styrets forslag til vedtak i sak 4: \xC5rsregnskapet for ${i.felt(Number.isInteger(ar) ? ar : null, "regnskaps\xE5r")} godkjennes. \xC5rsresultatet p\xE5 ${i.felt(kr3(sak.arsresultat), "\xE5rsresultat")} disponeres slik: ${Number.isFinite(sak.utbytte) && sak.utbytte > 0 ? `utbytte ${kr3(sak.utbytte)}, resten overf\xF8res annen egenkapital` : Number.isFinite(sak.utbytte) ? "overf\xF8res annen egenkapital. Det deles ikke ut utbytte" : i.felt(null, "forslag til utbytte")}.`,
-    "",
-    "\xC5rsregnskapet f\xF8lger vedlagt.",
-    "Aksjeeiere som ikke kan m\xF8te, kan la seg representere ved fullmektig med skriftlig og datert fullmakt.",
-    "",
-    `${i.felt(mote.innkalt_dato ? langDato(mote.innkalt_dato) : null, "dato for innkallingen")}`,
-    `For styret i ${i.felt(selskap2.navn, "selskapets navn")}`,
-    `${i.felt(styreleder, "styreleder")}, styreleder`
-  ];
-  if (i.mangler.length === 0 && sisteInnkalling && mote.innkalt_dato > sisteInnkalling) varsler.push(`Innkallingen er datert ${langDato(mote.innkalt_dato)}, som er mindre enn en uke f\xF8r m\xF8tet.`);
-  const p = lag();
-  const fortegnelse = eiere.length ? eiere.map((e2) => `   ${e2.navn}: ${e2.antall} aksjer`) : [`   ${p.felt(null, "aksjeeiere i aksjeeierboken")}`];
-  const protokoll = [
-    "PROTOKOLL FRA ORDIN\xC6R GENERALFORSAMLING",
-    `${p.felt(selskap2.navn, "selskapets navn")}, org.nr. ${p.felt(orgnr3(selskap2.orgnr), "organisasjonsnummer")}`,
-    "",
-    `Ordin\xE6r generalforsamling ble holdt ${p.felt(langDato(mote.dato), "m\xF8tedato")} kl. ${p.felt(mote.klokkeslett, "klokkeslett")}. Sted: ${p.felt(mote.sted, "m\xF8tested")}.`,
-    "",
-    "1. \xC5pning og fortegnelse over aksjeeiere",
-    `M\xF8tet ble \xE5pnet av ${p.felt(mote.apnet_av ?? styreleder, "hvem som \xE5pnet m\xF8tet")}. F\xF8lgende aksjeeiere var til stede eller representert:`,
-    ...fortegnelse,
-    eiere.length ? `Til sammen var ${totalt} av ${p.felt(selskap2.antall_aksjer, "antall aksjer i selskapet")} aksjer representert. Fortegnelsen forutsetter at alle aksjeeierne m\xF8tte. Rett den hvis noen var frav\xE6rende.` : "",
-    "",
-    "2. Valg av m\xF8teleder og medundertegner",
-    `${p.felt(mote.moteleder, "m\xF8teleder")} ble valgt til m\xF8teleder. ${p.felt(mote.medundertegner, "person til \xE5 undertegne protokollen sammen med m\xF8teleder")} ble valgt til \xE5 undertegne protokollen sammen med m\xF8teleder.`,
-    "",
-    "3. Godkjenning av innkalling og dagsorden",
-    "Innkalling og dagsorden ble godkjent.",
-    "",
-    `4. Godkjenning av \xE5rsregnskapet for ${p.felt(Number.isInteger(ar) ? ar : null, "regnskaps\xE5r")}`,
-    `\xC5rsregnskapet for ${Number.isInteger(ar) ? ar : "[mangler: regnskaps\xE5r]"} ble godkjent. \xC5rsresultatet p\xE5 ${p.felt(kr3(sak.arsresultat), "\xE5rsresultat")} disponeres slik: ${Number.isFinite(sak.utbytte) && sak.utbytte > 0 ? `utbytte ${kr3(sak.utbytte)}${totalt ? ` (${kr3(sak.utbytte / totalt)} per aksje)` : ""}, resten overf\xF8res annen egenkapital.` : Number.isFinite(sak.utbytte) ? "overf\xF8res annen egenkapital. Det deles ikke ut utbytte." : p.felt(null, "vedtak om utbytte")}`,
-    ...harRevisor ? ["", "5. Godkjenning av revisors godtgj\xF8relse", `Godtgj\xF8relsen til ${revisor ?? "revisor"} ble godkjent etter regning.`] : [],
-    "",
-    sak.enstemmig ? "Alle vedtak var enstemmige." : p.felt(null, "stemmetall for vedtakene"),
-    "",
-    "Det var ikke flere saker til behandling. M\xF8tet ble hevet.",
-    "",
-    `M\xF8teleder: ${p.felt(mote.moteleder, "m\xF8teleder")}   Signatur: ____________________`,
-    `Medundertegner: ${p.felt(mote.medundertegner, "person til \xE5 undertegne protokollen sammen med m\xF8teleder")}   Signatur: ____________________`
-  ].filter((l, n, alle) => !(l === "" && alle[n - 1] === ""));
-  return {
-    saker,
-    varsler,
-    siste_innkalling: sisteInnkalling,
-    innkalling: { tekst: innkalling.join("\n"), mangler: [...new Set(i.mangler)] },
-    protokoll: { tekst: protokoll.join("\n"), mangler: [...new Set(p.mangler)] }
-  };
 }
 
 // src/brreg.mjs
@@ -1841,7 +2067,7 @@ function lagLiveApp({ url, nokkel, hent = (...a) => fetch(...a), lager: lager2 =
       skriv(okt);
       return okt;
     },
-    leggTilSelskap: (orgnr4) => medOkt((token) => funksjon("hent-selskap", { orgnr: orgnr4 }, token)),
+    leggTilSelskap: (orgnr5) => medOkt((token) => funksjon("hent-selskap", { orgnr: orgnr5 }, token)),
     som() {
       return {
         rpc: (navn, args = {}) => {
@@ -2333,6 +2559,9 @@ var frist = { feil: null };
 var tilgang = { feil: null };
 var dok = { felt: {}, sjekk: null, protokoll: null };
 var gf = { felt: {}, res: null };
+var sm = { felt: {}, res: null };
+var eo = { felt: {}, res: null };
+var denne = (x, o) => x.selskap === o.id ? { felt: x.felt, res: x.res } : {};
 var sign = { feil: null };
 var innlogging = { feil: null, ukjent: null };
 var BANKID = { domene: "noraq.test.idura.broker", klientId: "urn:my:application:identifier:274509" };
@@ -2573,10 +2802,12 @@ async function sendSkjema(ev) {
       sign.feil = null;
       if (skjema.dataset.skjema === "lagre-dokument") {
         const kilde = skjema.dataset.kilde;
-        const u = kilde === "gf-protokoll" ? gf.res?.protokoll : dok.protokoll;
-        const tittel = kilde === "gf-protokoll" ? `Protokoll fra ordin\xE6r generalforsamling ${gf.felt.ar ?? ""}`.trim() : "Protokoll om kapitalforh\xF8yelse";
-        const motedato = (kilde === "gf-protokoll" ? gf.felt.dato : dok.felt.dato) || null;
-        const nyId = await bruker.rpc("lag_dokument", { selskap: selskap2, type: "protokoll", tittel, innhold: u?.tekst ?? "", organ: "generalforsamling", motedato });
+        const valg = {
+          "gf-protokoll": () => ({ u: gf.selskap === selskap2 ? gf.res?.protokoll : null, tittel: `Protokoll fra ordin\xE6r generalforsamling ${gf.felt.ar ?? ""}`.trim(), organ: "generalforsamling", motedato: gf.felt.dato }),
+          "eogf-protokoll": () => ({ u: eo.selskap === selskap2 ? eo.res?.protokoll : null, tittel: eo.res?.tittel, organ: "ekstraordinaer_generalforsamling", motedato: eo.felt.dato }),
+          "styre-protokoll": () => ({ u: sm.selskap === selskap2 ? sm.res?.protokoll : null, tittel: sm.res?.tittel, organ: "styre", motedato: sm.felt.dato })
+        }[kilde]?.() ?? { u: dok.protokoll, tittel: "Protokoll om kapitalforh\xF8yelse", organ: "generalforsamling", motedato: dok.felt.dato };
+        const nyId = await bruker.rpc("lag_dokument", { selskap: selskap2, type: "protokoll", tittel: valg.tittel, innhold: valg.u?.tekst ?? "", organ: valg.organ, motedato: valg.motedato || null });
         location.hash = `#/selskap/${selskap2}/signering/${nyId}`;
         return;
       }
@@ -2591,9 +2822,26 @@ async function sendSkjema(ev) {
     await tegn(false);
     return;
   }
+  if (skjema.dataset.skjema === "styremote" || skjema.dataset.skjema === "eogf") {
+    const o = await bruker.rpc("selskap_oversikt", { selskap: selskap2 });
+    const bok = skjema.dataset.skjema === "eogf" ? await bruker.rpc("selskap_aksjeeierbok", { selskap: selskap2 }) : null;
+    const g = moteGrunnlagFraSkjema(f, o, bok, idag());
+    if (skjema.dataset.skjema === "styremote") {
+      sm.selskap = selskap2;
+      sm.felt = f;
+      sm.res = styremote(g);
+    } else {
+      eo.selskap = selskap2;
+      eo.felt = f;
+      eo.res = ekstraordinaerGeneralforsamling(g);
+    }
+    await tegn(false);
+    return;
+  }
   if (skjema.dataset.skjema === "generalforsamling") {
     const o = await bruker.rpc("selskap_oversikt", { selskap: selskap2 });
     const bok = await bruker.rpc("selskap_aksjeeierbok", { selskap: selskap2 });
+    gf.selskap = selskap2;
     gf.felt = f;
     gf.res = ordinaerGeneralforsamling(gfGrunnlagFraSkjema(f, o, bok, idag()));
     await tegn(false);
@@ -2679,7 +2927,7 @@ async function tegn(tilTopp = true) {
         const liste = await bruker.rpc("selskap_dokumenter", { selskap: o.id });
         const d = sti[3] ? await bruker.rpc("dokument_detalj", { dokument: sti[3] }) : null;
         rot.innerHTML = d && d.selskap_id === o.id ? signerDokument({ meg, o, d, liste, ...sign }) : signering({ meg, o, liste });
-      } else if (sti[2] === "moter") rot.innerHTML = moter({ meg, o, ...gf, idag: idag() });
+      } else if (sti[2] === "moter") rot.innerHTML = sti[3] === "styre" ? styremoteSide({ meg, o, ...denne(sm, o) }) : sti[3] === "eogf" ? eogfSide({ meg, o, ...denne(eo, o) }) : moter({ meg, o, ...denne(gf, o), idag: idag() });
       else if (sti[2] === "dokumenter") rot.innerHTML = dokumenter({ meg, o, ...dok });
       else if (sti[2] === "frister") {
         const frister2 = await bruker.rpc("selskap_frister", { selskap: o.id });
