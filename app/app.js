@@ -3,6 +3,7 @@ var RPC = {
   meg: { sql: "select meg() as v", verdi: true },
   mine_selskaper: { sql: "select * from mine_selskaper()" },
   mine_forslag: { sql: "select * from mine_forslag()" },
+  mitt_kart: { sql: "select mitt_kart() as v", verdi: true },
   selskap_oversikt: { sql: "select selskap_oversikt($1::uuid) as v", verdi: true, args: ["selskap"] },
   selskap_aksjeeierbok: { sql: "select selskap_aksjeeierbok($1::uuid) as v", verdi: true, args: ["selskap"] },
   forslag_detalj: { sql: "select forslag_detalj($1::uuid) as v", verdi: true, args: ["selskap"] },
@@ -419,7 +420,7 @@ function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null
   return `${testbanner()}${enkelTopp(meg2)}<main class="innhold smal">
 <section><h1>${e(overskrift)}</h1>${liste}</section>
 ${(meg2.byra ?? []).map((b) => `<section class="banner"><div class="banner-tekst"><h2>${e(b.navn)}</h2><p>Du arbeider i byr\xE5et. Klientlisten viser alle klientene dere har fullmakt fra.</p></div><a class="knapp hvit" href="#/byra">\xC5pne klientlisten</a></section>`).join("")}
-<section><div class="seksjonstopp"><h2>Mine selskaper</h2></div>${selskaper.length ? tabell : tom}</section>
+<section><div class="seksjonstopp"><h2>Mine selskaper</h2>${selskaper.length > 1 ? '<a class="knapp sekundar" href="#/kart">Se konsernkartet</a>' : ""}</div>${selskaper.length ? tabell : tom}</section>
 ${leggTil2 ? `<section><div class="seksjonstopp"><h2>Legg til selskap</h2></div><div class="kort">
 <p class="dempet">Skriv organisasjonsnummeret. Portalen henter selskapet og rollene fra Br\xF8nn\xF8ysundregistrene. Du f\xE5r tilgang hvis du st\xE5r med en rolle der.</p>
 ${leggTil2.feil ? `<p class="varsel-feil" role="alert">${e(leggTil2.feil)}</p>` : ""}${leggTil2.melding ? `<p class="varsel-info" role="status">${e(leggTil2.melding)}</p>` : ""}
@@ -854,6 +855,95 @@ ${d.signatarer.length ? `<section><h2>Signaturer</h2><div class="kort rull"><tab
 <tbody>${d.signatarer.map((x) => `<tr><th scope="row">${e(x.navn)}</th><td>${x.signert_tid ? `Signert ${e(tid(x.signert_tid))}` : "Venter"}</td></tr>`).join("")}</tbody></table></div>${testmerke}</section>` : ""}
 ${d.status !== "signert" && !a.bare_aksjonaer ? `<p><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">\xC5pne i Signering</a></p>` : ""}
 </main>`;
+}
+var KB = 216;
+var KH = 72;
+var KGX = 28;
+var KGY = 76;
+function kartOppsett({ meg: meg2, selskaper, kart }) {
+  const noder = /* @__PURE__ */ new Map([["meg", { id: "meg", navn: meg2.navn, type: "meg" }]]);
+  for (const s of selskaper) noder.set(s.id, { id: s.id, navn: s.navn, type: "selskap", s });
+  const kanter = [];
+  for (const k of kart.eierskap) {
+    if (!noder.has(k.selskap_id)) continue;
+    let fra = k.meg ? "meg" : k.eier_selskap_id;
+    if (!fra) {
+      fra = `u:${k.eier_orgnr}`;
+      if (!noder.has(fra)) noder.set(fra, { id: fra, navn: k.eier_navn, type: "utenfor", orgnr: k.eier_orgnr });
+    }
+    if (noder.has(fra) && fra !== k.selskap_id) kanter.push({ fra, til: k.selskap_id, andel: Number(k.andel) });
+  }
+  for (const n of noder.values()) if (n.type === "selskap" && !kanter.some((k) => k.til === n.id)) kanter.push({ fra: "meg", til: n.id, rolle: true });
+  const niva = new Map([...noder.keys()].map((id) => [id, id === "meg" ? 0 : 1]));
+  for (let runde = 0; runde < noder.size; runde++) {
+    let endret = false;
+    for (const k of kanter) if (niva.get(k.til) < niva.get(k.fra) + 1 && niva.get(k.fra) + 1 <= noder.size) {
+      niva.set(k.til, niva.get(k.fra) + 1);
+      endret = true;
+    }
+    if (!endret) break;
+  }
+  const rader = [];
+  for (const [id, n] of niva) (rader[n] ??= []).push(noder.get(id));
+  const tette = rader.filter(Boolean);
+  for (const r of tette) r.sort((a, b) => a.navn.localeCompare(b.navn, "nb"));
+  const bredde = Math.max(...tette.map((r) => r.length * KB + (r.length - 1) * KGX)) + 2;
+  tette.forEach((r, y) => {
+    const start2 = (bredde - (r.length * KB + (r.length - 1) * KGX)) / 2;
+    r.forEach((n, x) => {
+      n.x = start2 + x * (KB + KGX);
+      n.y = 1 + y * (KH + KGY);
+    });
+  });
+  return { noder: [...noder.values()], kanter, bredde, hoyde: tette.length * KH + (tette.length - 1) * KGY + 2 };
+}
+var kort = (t, n) => t.length > n ? t.slice(0, n - 1).trimEnd() + "\u2026" : t;
+var pst = (v) => `${String(v).replace(/\.0$/, "").replace(".", ",")} %`;
+function konsernkart({ meg: meg2, selskaper, kart, valgt = null }) {
+  const o = kartOppsett({ meg: meg2, selskaper, kart });
+  const node = (id) => o.noder.find((n) => n.id === id);
+  const linjer = o.kanter.map((k) => {
+    const [a, b] = [node(k.fra), node(k.til)];
+    const [x1, y1, x2, y2] = [a.x + KB / 2, a.y + KH, b.x + KB / 2, b.y];
+    const my = (y1 + y2) / 2;
+    return `<path d="M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}" fill="none" stroke="${k.rolle ? "#8A8D93" : "#1A3A6B"}" stroke-width="1.5"${k.rolle ? ' stroke-dasharray="5 5"' : ""}></path>${k.rolle ? "" : `<g><rect x="${(x1 + x2) / 2 - 30}" y="${my - 12}" width="60" height="24" rx="4" fill="#F4F4F1"></rect><text x="${(x1 + x2) / 2}" y="${my + 5}" text-anchor="middle" class="kart-andel">${e(pst(k.andel))}</text></g>`}`;
+  }).join("");
+  const bokser = o.noder.map((n) => {
+    const under = n.type === "meg" ? "Deg" : n.type === "utenfor" ? "Ikke i portalen" : minRolle(n.s) || "Innsyn";
+    const stat = n.type === "selskap" ? statusForSelskap(n.s) : null;
+    const prikk = stat && stat[1] !== "ok" && stat[1] !== "noytral" ? `<circle cx="${KB - 16}" cy="16" r="5" fill="${stat[1] === "feil" ? "#B3261E" : "#B98900"}"><title>${e(stat[0])}</title></circle>` : "";
+    const inni = `<rect width="${KB}" height="${KH}" rx="6" class="kart-boks kart-${n.type}${valgt && valgt.id === n.id ? " valgt" : ""}"></rect>
+<text x="16" y="30" class="kart-navn${n.type === "meg" ? " lys" : ""}">${e(kort(n.navn, 24))}</text><text x="16" y="52" class="kart-under${n.type === "meg" ? " lys" : ""}">${e(kort(under, 30))}</text>${prikk}`;
+    return n.type === "selskap" ? `<a href="#/kart/${e(n.id)}" aria-label="${e(n.navn)}, ${e(under)}. Vis selskapskortet."${valgt && valgt.id === n.id ? ' aria-current="true"' : ""}><g transform="translate(${n.x} ${n.y})">${inni}</g></a>` : `<g transform="translate(${n.x} ${n.y})">${inni}</g>`;
+  }).join("");
+  return `${testbanner()}${enkelTopp(meg2)}<main class="innhold">
+<p><a href="#/selskaper">Mine selskaper</a></p>
+<div class="tittelrad"><div><h1>Konsernkart</h1><p class="dempet">Selskapene du er involvert i, ordnet etter hvem som eier hva. Trykk p\xE5 et selskap for \xE5 se selskapskortet.</p></div></div>
+${selskaper.length ? `<section><div class="kort rull kartflate"><svg viewBox="0 0 ${o.bredde} ${o.hoyde}" width="${o.bredde}" height="${o.hoyde}" role="group" aria-label="Konsernkart">${linjer}${bokser}</svg></div>
+<p class="dempet fot">Hel linje viser eierskap fra aksjeeierboken i portalen, med eierandel. Stiplet linje viser at du har en rolle uten at eierskapet st\xE5r i kartet. Andre personers eierandeler vises ikke i kartet.</p></section>` : `<div class="kort tomt"><p>Du har ingen selskaper i portalen enn\xE5.</p></div>`}
+${valgt ? selskapskort({ o: valgt, s: selskaper.find((x) => x.id === valgt.id), kart, selskaper }) : ""}
+</main>`;
+}
+function selskapskort({ o, s, kart, selskaper }) {
+  const [tekst2, type] = statusForSelskap(s);
+  const eiere = kart.eierskap.filter((k) => k.selskap_id === o.id).map((k) => `${k.meg ? "Deg" : k.eier_navn} ${pst(k.andel)}`);
+  const andre = kart.andre?.[o.id];
+  if (andre) eiere.push(`andre personer ${pst(andre)}`);
+  const eier = kart.eierskap.filter((k) => k.eier_selskap_id === o.id).map((k) => `${selskaper.find((x) => x.id === k.selskap_id)?.navn ?? ""} ${pst(k.andel)}`);
+  const styre = (o.roller ?? []).map((r) => `${r.navn}, ${(ROLLE[r.type] ?? r.type).toLowerCase()}`);
+  const rad = (dt, dd) => dd ? `<div><dt>${e(dt)}</dt><dd>${dd}</dd></div>` : "";
+  return `<section id="selskapskort" aria-label="Selskapskort"><div class="kort selskapskort">
+<div class="selskapskort-topp"><div><h2>${e(o.navn)}</h2><p class="dempet">Org.nr. ${e(orgnr(o.orgnr))} \xB7 ${e(minRolle(s) || "Innsyn")}</p></div><div>${chip(tekst2, type)}</div></div>
+<dl class="kortfakta">
+${rad("Eies av", eiere.length ? e(ramse(eiere)) : s.bare_aksjonaer ? "" : "Ingen aksjer er f\xF8rt i aksjeeierboken")}
+${rad("Eier aksjer i", eier.length ? e(ramse(eier)) : "")}
+${rad("Aksjekapital", o.aksjekapital != null ? `${e(tall(o.aksjekapital))} kroner fordelt p\xE5 ${e(tall(o.antall_aksjer))} aksjer` : "")}
+${rad("Stiftet", o.stiftelsesdato ? e(dato(o.stiftelsesdato)) : "")}
+${rad("Styre og ledelse", styre.length ? e(ramse(styre)) : "")}
+${rad("Neste frist", s.neste_frist ? e(dato(s.neste_frist)) : "")}
+</dl>
+<div class="selskapskort-knapper">${s.bare_aksjonaer ? "" : `<a class="knapp primar" href="#/selskap/${e(o.id)}">\xC5pne selskapet</a>`}<a class="knapp ${s.bare_aksjonaer ? "primar" : "sekundar"}" href="#/selskap/${e(o.id)}/arkiv">Arkiv</a>${s.bare_aksjonaer ? "" : `<a class="knapp sekundar" href="#/selskap/${e(o.id)}/aksjeeierbok">Aksjeeierbok</a>`}</div>
+</div></section>`;
 }
 var KLIENTSTATUS = {
   kontroll: ["Klar til kontroll", "venter"],
@@ -2190,6 +2280,9 @@ var signering_default = "-- Styreportalen: signering av dokumenter.\n-- Et dokum
 // supabase/migrations/0014_arkiv.sql
 var arkiv_default = "-- Styrbord: dokumentarkiv med innsyn etter organ.\n-- Hvert dokument h\xF8rer til ett organ. Hvem som f\xE5r se det, avgj\xF8res her i databasen og ikke i nettappen:\n--   styre                             styret og daglig leder\n--   generalforsamling og ekstraordin\xE6r  styret, og n\xE5r protokollen er signert: aksjon\xE6rer og andre med tilgang til selskapet\n--   selskap (vedtekter o.l.)          som generalforsamling\n--   avtale (aksjon\xE6ravtale o.l.)      bare partene, det vil si de som signerer, og den som la den inn\n-- Utkast og dokumenter til signering ses bare av styret, av den som laget dem og av dem som skal signere.\n\ncreate type dokument_organ as enum ('styre', 'generalforsamling', 'ekstraordinaer_generalforsamling', 'selskap', 'avtale');\nalter table dokument add column organ dokument_organ not null default 'selskap', add column motedato date;\n-- Dokumentene som finnes fra f\xF8r, er protokoller fra generalforsamling.\nupdate dokument set organ = 'generalforsamling' where type = 'protokoll';\ncreate index on dokument (selskap_id, organ);\n\ncreate function i_styret(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select exists (select 1 from rolle where selskap_id = p_selskap and person_id = min_person_id() and gyldig_til is null\n                   and type in ('styreleder', 'styremedlem', 'varamedlem', 'daglig_leder'))\n$$;\n\n-- Aksjon\xE6r: st\xE5r i aksjeeierboken som eier av minst \xE9n aksje i dag.\ncreate function er_aksjonaer(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select min_person_id() is not null and exists (\n    select 1 from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id\n    where a.selskap_id = p_selskap and a.person_id = min_person_id() and p.avhendet is null)\n$$;\n\ncreate function kan_se_dokument(d dokument) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select min_person_id() is not null and (\n    d.opprettet_av = min_person_id()\n    or exists (select 1 from signatar s where s.dokument_id = d.id and s.person_id = min_person_id())\n    or (d.organ <> 'avtale' and i_styret(d.selskap_id))\n    or (d.organ in ('generalforsamling', 'ekstraordinaer_generalforsamling', 'selskap')\n        and (har_fullmakt(d.selskap_id)\n             or (d.status in ('signert', 'arkivert') and (har_tilgang(d.selskap_id) or er_aksjonaer(d.selskap_id))))))\n$$;\n\ndrop policy les on dokument;\ncreate policy les on dokument for select to authenticated using (kan_se_dokument(dokument));\ndrop policy les on signatar;\ncreate policy les on signatar for select to authenticated using (\n  exists (select 1 from dokument d where d.id = signatar.dokument_id and kan_se_dokument(d)));\ndrop policy les on signatur;\ncreate policy les on signatur for select to authenticated using (\n  exists (select 1 from dokument d where d.id = signatur.dokument_id and kan_se_dokument(d)));\n\n-- Aksjon\xE6rer ser selskapet i listen sin, men ikke forslag, frister eller tilganger. De f\xF8lger fortsatt har_tilgang.\ndrop policy les on selskap;\ncreate policy les on selskap for select to authenticated using (har_tilgang(id) or er_aksjonaer(id));\n\n-- Nytt dokument, n\xE5 med organ og m\xF8tedato. Uten organ: protokoller legges til generalforsamlingen, resten til selskapet.\ndrop function lag_dokument(uuid, text, text, text);\ncreate function lag_dokument(p_selskap uuid, p_type text, p_tittel text, p_innhold text, p_organ dokument_organ default null, p_motedato date default null) returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_id uuid; v_type text := coalesce(nullif(btrim(p_type), ''), 'dokument');\nbegin\n  if min_person_id() is null or not kan_redigere(p_selskap) then raise exception 'Du har ikke myndighet til \xE5 lage dokumenter for selskapet'; end if;\n  if coalesce(btrim(p_tittel), '') = '' or coalesce(btrim(p_innhold), '') = '' then raise exception 'Dokumentet m\xE5 ha tittel og tekst'; end if;\n  if p_innhold like '%[mangler:%' then raise exception 'Dokumentet mangler opplysninger og kan ikke lagres f\xF8r de er fylt inn'; end if;\n  if p_organ = 'styre' and not i_styret(p_selskap) then raise exception 'Bare styret kan lage styredokumenter'; end if;\n  insert into dokument (selskap_id, type, tittel, innhold, opprettet_av, organ, motedato)\n  values (p_selskap, v_type, btrim(p_tittel), p_innhold, min_person_id(),\n          coalesce(p_organ, case when v_type = 'protokoll' then 'generalforsamling' else 'selskap' end::dokument_organ), p_motedato) returning id into v_id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (p_selskap, min_person_id(), 'dokument_opprettet', jsonb_build_object('dokument', v_id, 'tittel', btrim(p_tittel)));\n  return v_id;\nend $$;\n\n-- Mine selskaper, n\xE5 ogs\xE5 for aksjon\xE6rer.\ndrop function mine_selskaper();\ncreate function mine_selskaper()\nreturns table (id uuid, orgnr text, navn text, roller text[], niva tilgang_niva, fullmakt boolean,\n               klare int, mangler int, neste_frist date, avvik int, aksjonaer boolean, bare_aksjonaer boolean)\nlanguage sql stable as $$\n  select s.id, s.orgnr, s.navn,\n    coalesce((select array_agg(r.type::text order by r.type) from rolle r\n              where r.selskap_id = s.id and r.person_id = min_person_id() and r.gyldig_til is null), '{}'),\n    mitt_niva(s.id), har_fullmakt(s.id),\n    (select count(*)::int from forslag f where f.selskap_id = s.id and f.status in ('klar_til_kontroll', 'venter_pa_kunde')),\n    (select count(*)::int from forslag f where f.selskap_id = s.id and f.status = 'mangler_opplysninger'),\n    (select min(f.frist) from forslag f where f.selskap_id = s.id and f.status not in ('sendt', 'levert')),\n    case when har_tilgang(s.id) then jsonb_array_length(s.brreg_avvik)\n      + (select count(*)::int from jsonb_array_elements(aksjeeierbok_kontroll(s.id)) k where k->>'kode' <> 'tom') else 0 end,\n    er_aksjonaer(s.id), not har_tilgang(s.id)\n  from selskap s\n  order by s.navn\n$$;\n\n-- Selskapsoversikten f\xE5r med om den innloggede er aksjon\xE6r, og om det er det eneste grunnlaget for innsyn.\nalter function selskap_oversikt(uuid) rename to selskap_oversikt_grunn;\ncreate function selskap_oversikt(p_selskap uuid) returns jsonb language sql stable as $$\n  select selskap_oversikt_grunn(p_selskap) || jsonb_build_object(\n    'aksjonaer', er_aksjonaer(p_selskap), 'bare_aksjonaer', not har_tilgang(p_selskap), 'i_styret', i_styret(p_selskap))\n$$;\n\n-- Arkivet for ett selskap. Listen inneholder bare dokumentene den innloggede har innsyn i, og aldri selve teksten.\ncreate function selskap_arkiv(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when min_person_id() is null or not (har_tilgang(p_selskap) or er_aksjonaer(p_selskap)) then null else jsonb_build_object(\n    'selskap', jsonb_build_object('id', s.id, 'navn', s.navn, 'orgnr', s.orgnr),\n    'i_styret', i_styret(p_selskap), 'aksjonaer', er_aksjonaer(p_selskap), 'fullmakt', har_fullmakt(p_selskap),\n    'bare_aksjonaer', not har_tilgang(p_selskap), 'kan_redigere', kan_redigere(p_selskap),\n    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', d.id, 'organ', d.organ, 'type', d.type, 'tittel', d.tittel, 'status', d.status,\n        'motedato', d.motedato, 'dato', coalesce(d.motedato, d.signert_tid::date, d.opprettet::date),\n        'signert_tid', d.signert_tid,\n        'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid) order by p.navn)\n            from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id\n            where x.dokument_id = d.id), '[]'))\n        order by coalesce(d.motedato, d.signert_tid::date, d.opprettet::date) desc, d.opprettet desc)\n      from dokument d where d.selskap_id = p_selskap and kan_se_dokument(d)), '[]')) end\n  from selskap s where s.id = p_selskap\n$$;\n\ncreate function arkiv_dokument(p_dokument uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select jsonb_build_object('id', d.id, 'selskap_id', d.selskap_id, 'organ', d.organ, 'type', d.type, 'tittel', d.tittel, 'status', d.status,\n    'motedato', d.motedato, 'innhold', d.innhold, 'sha256', coalesce(d.innhold_sha256, fingeravtrykk(d.innhold)),\n    'uendret', d.innhold_sha256 is null or d.innhold_sha256 = fingeravtrykk(d.innhold), 'signert_tid', d.signert_tid,\n    'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode) order by p.navn)\n        from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id\n        where x.dokument_id = d.id), '[]'))\n  from dokument d where d.id = p_dokument and kan_se_dokument(d)\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['lag_dokument(uuid, text, text, text, dokument_organ, date)', 'selskap_arkiv(uuid)', 'arkiv_dokument(uuid)',\n                           'kan_se_dokument(dokument)', 'i_styret(uuid)', 'er_aksjonaer(uuid)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
 
+// supabase/migrations/0015_konsernkart.sql
+var konsernkart_default = "-- Styrbord: eierskap gjennom holdingselskap, og konsernkartet.\n\n-- Aksjon\xE6r: st\xE5r selv i aksjeeierboken, eller er styreleder eller daglig leder i et selskap som gj\xF8r det.\n-- Bare ett ledd: den som leder holdingselskapet, f\xE5r aksjon\xE6rens innsyn i selskapet det eier aksjer i.\ncreate or replace function er_aksjonaer(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select min_person_id() is not null and exists (\n    select 1 from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id\n    where a.selskap_id = p_selskap and p.avhendet is null\n      and (a.person_id = min_person_id()\n           or exists (select 1 from selskap h join rolle r on r.selskap_id = h.id\n                      where h.orgnr = a.eier_orgnr and r.person_id = min_person_id() and r.gyldig_til is null\n                        and r.type in ('styreleder', 'daglig_leder'))))\n$$;\n\n-- Kartet: hvem som eier hva blant selskapene den innloggede er involvert i.\n-- Viser eierandeler som den innloggede selv har, og andeler eid av selskaper. Andre personers andeler sl\xE5s sammen til \xABandre\xBB.\ncreate function mitt_kart() returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  with mine as (select s.id, s.orgnr, s.navn from selskap s where har_tilgang(s.id) or er_aksjonaer(s.id)),\n  eie as (\n    select a.selskap_id, a.eier_orgnr, a.person_id, min(a.navn) as navn, sum(p.til_nr - p.fra_nr + 1) as antall\n    from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null\n    where a.selskap_id in (select id from mine)\n    group by a.selskap_id, a.eier_orgnr, a.person_id),\n  tot as (select selskap_id, sum(antall) as n from eie group by selskap_id)\n  select case when min_person_id() is null then null else jsonb_build_object(\n    'meg', (select jsonb_build_object('id', id, 'navn', navn) from person where id = min_person_id()),\n    'eierskap', coalesce((select jsonb_agg(jsonb_build_object(\n        'selskap_id', e.selskap_id,\n        'meg', e.person_id is not null and e.person_id = min_person_id(),\n        'eier_selskap_id', (select m.id from mine m where m.orgnr = e.eier_orgnr),\n        'eier_orgnr', e.eier_orgnr, 'eier_navn', e.navn,\n        'antall', e.antall, 'andel', round(100.0 * e.antall / t.n, 1)) order by e.antall desc)\n      from eie e join tot t on t.selskap_id = e.selskap_id\n      where e.eier_orgnr is not null or e.person_id = min_person_id()), '[]'),\n    'andre', coalesce((select jsonb_object_agg(x.selskap_id, x.andel) from (\n        select e.selskap_id, round(100.0 * sum(e.antall) / max(t.n), 1) as andel\n        from eie e join tot t on t.selskap_id = e.selskap_id\n        where e.eier_orgnr is null and e.person_id is distinct from min_person_id() group by e.selskap_id) x), '{}')) end\n$$;\n\nrevoke execute on function mitt_kart() from public;\ndo $$\nbegin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke execute on function mitt_kart() from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then grant execute on function mitt_kart() to authenticated; end if;\nend $$;\n";
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -2330,7 +2423,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
@@ -2594,6 +2687,14 @@ async function tegn(tilTopp = true) {
         rot.innerHTML = fristside({ meg, o, frister: frister2, plan: ar ? varslingsplan(ar) : null, ...frist });
       } else if (sti[2] === "innsending") rot.innerHTML = innsending({ meg, o, f: await bruker.rpc("forslag_detalj", { selskap: o.id }), ...send });
       else rot.innerHTML = sti[2] ? ikkeBygget({ meg, o, aktiv: MENYSTIER[sti[2]] ?? "Oversikt" }) : selskap({ meg, o });
+    } else if (sti[0] === "kart") {
+      const [selskaper, kart] = [await bruker.rpc("mine_selskaper"), await bruker.rpc("mitt_kart")];
+      const valgt = sti[1] && selskaper.some((x) => x.id === sti[1]) ? await bruker.rpc("selskap_oversikt", { selskap: sti[1] }) : null;
+      document.title = "Konsernkart \u2013 Styrbord";
+      rot.innerHTML = konsernkart({ meg, selskaper, kart, valgt });
+      if (tilTopp === true && !sti[1]) window.scrollTo(0, 0);
+      if (sti[1]) document.getElementById("selskapskort")?.scrollIntoView({ block: "nearest" });
+      return;
     } else if (sti[0] === "byra") {
       document.title = "Klientliste \u2013 Styrbord";
       rot.innerHTML = byraKlienter({ meg, klienter: await bruker.rpc("byra_klienter"), ...byra });

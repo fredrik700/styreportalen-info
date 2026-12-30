@@ -133,3 +133,23 @@ a.filterknapp { display: inline-flex; align-items: center; text-decoration: none
 .tidslinje-tekst a { font-weight: 600; }
 .tidslinje-merke { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 @media (max-width: 640px) { .tidslinje li { grid-template-columns: 1fr; gap: 6px; } .tidslinje-merke { justify-content: flex-start; } }
+
+.kartflate { padding: 28px 24px; text-align: center; }
+.kartflate svg { display: inline-block; max-width: none; }
+.kart-boks { fill: #FFFFFF; stroke: #8A8D93; stroke-width: 1; }
+.kart-boks.kart-meg { fill: #0E1B2C; stroke: #0E1B2C; }
+.kart-boks.kart-utenfor { fill: #F4F4F1; stroke-dasharray: 4 4; }
+.kart-boks.valgt { stroke: #1E7B55; stroke-width: 3; }
+.kartflate a:hover .kart-boks, .kartflate a:focus-visible .kart-boks { stroke: #1A3A6B; stroke-width: 2; }
+.kartflate a:focus-visible { outline: none; }
+.kart-navn { font-size: 16px; font-weight: 650; fill: #0E1B2C; } .kart-under { font-size: 14px; fill: #5A5E66; }
+.kart-navn.lys { fill: #FFFFFF; } .kart-under.lys { fill: #C4CFDC; }
+.kart-andel { font-size: 13px; font-weight: 600; fill: #1A3A6B; }
+.selskapskort { padding: 24px; max-width: 880px; }
+.selskapskort-topp { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 24px; }
+.selskapskort-topp h2 { margin: 0 0 6px; }
+.kortfakta { margin: 20px 0; display: block; }
+.kortfakta > div { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 4px 20px; padding: 12px 0; border-top: 1px solid #E4E4DF; }
+.kortfakta dt { color: #5A5E66; } .kortfakta dd { margin: 0; }
+.selskapskort-knapper { display: flex; flex-wrap: wrap; gap: 12px; }
+@media (max-width: 640px) { .kortfakta > div { grid-template-columns: 1fr; } .kartflate { text-align: left; padding: 20px 16px; } }
