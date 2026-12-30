@@ -2092,7 +2092,8 @@ async function start() {
     new URL("index.js", pgUrl).href
   );
   const fsBundle = await (await fetch(new URL("pglite-data.wasm", pgUrl))).blob();
-  const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: new URL("btree-gist-tgz.wasm", pgUrl) }) };
+  const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
+  const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
   await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default]);
   await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) });
