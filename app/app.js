@@ -60,6 +60,10 @@ function lagApp(db) {
     // Bare i testversjonen: står i stedet for at tjeneren henter rollene på nytt fra Brønnøysund rett før en bekreftelse.
     testHentRegisterPaNytt: () => etterTur(() => db.exec("update selskap set brreg_hentet = now()")),
     // Bare i testversjonen: finner testbrukeren som svarer til en BankID-innlogging, på navn og fødselsdato. Flere eller ingen treff gir null.
+    // Testversjonen har ingen tjener, og sender derfor aldri et dokument noe sted.
+    tolkDokument: async () => {
+      throw Object.assign(new Error("AI-tolkeren kj\xF8rer ikke i testversjonen. Dokumentet er ikke sendt noe sted."), { kode: "testversjon" });
+    },
     testFinnBruker: (navn, fodselsdato) => etterTur(async () => {
       if (!navn || !/^\d{4}-\d{2}-\d{2}$/.test(fodselsdato ?? "")) return null;
       const { rows } = await db.query(`select auth_user_id as uid from person where lower(navn) = lower($1) and fodselsdato = $2::date and auth_user_id is not null`, [navn, fodselsdato]);
@@ -1018,13 +1022,14 @@ var lagreSkjema = (kilde, u, kanRedigere) => !kanRedigere ? "" : u.mangler.lengt
 var utkast = (tittel, u, lagre = "") => `<section><h2>${e(tittel)}</h2>
 <p class="morkdempet" style="margin-bottom: 16px">${u.mangler.length ? `${e(flertall(u.mangler.length, "opplysning mangler", "opplysninger mangler"))} og er merket i teksten: ${e(u.mangler.join(", "))}.` : "Alle feltene er fylt ut."}</p>
 <pre class="protokoll kort" tabindex="0" aria-label="${e(tittel)}">${e(u.tekst)}</pre>${lagre}</section>`;
-function moter({ meg: meg2, o, felt = {}, res = null, idag: idag2 = "" }) {
+function moter({ meg: meg2, o, felt = {}, res = null, idag: idag2 = "", tolker = {} }) {
   const v = (k, standard = "") => e(felt[k] ?? standard);
   const styreleder = (o.roller ?? []).find((r) => r.type === "styreleder")?.navn ?? "";
   const forrige = idag2 ? String(Number(idag2.slice(0, 4)) - 1) : "";
   return `${testbanner()}${toppMeny(meg2, mitt(o), "M\xF8ter og protokoller")}<main class="innhold">
 <div class="tittelrad"><div><h1>Ordin\xE6r generalforsamling</h1><p class="dempet">${e(o.navn)}. Portalen skriver innkalling og protokoll fra selskapets opplysninger og aksjeeierboken.</p></div></div>
 ${motefaner(o, "")}
+${tolkerflate(o, tolker)}${tolkMerke(tolker)}
 <section><form class="skjema kort" data-skjema="generalforsamling"><fieldset><legend>M\xF8tet</legend>
 <div class="feltrad"><label class="felt smalt"><span>Regnskaps\xE5r</span><input name="ar" inputmode="numeric" value="${v("ar", forrige)}"></label><label class="felt"><span>M\xF8tedato</span><input name="dato" type="date" value="${v("dato")}"></label><label class="felt smalt"><span>Klokkeslett</span><input name="klokkeslett" value="${v("klokkeslett")}" placeholder="10.00" autocomplete="off"></label></div>
 <label class="felt"><span>M\xF8tested</span><input name="sted" value="${v("sted")}" autocomplete="off"></label>
@@ -1063,18 +1068,31 @@ function moteGrunnlagFraSkjema(f, o, bok, idag2) {
     idag: idag2
   };
 }
+function tolkerflate(o, t = {}) {
+  if (!o.kan_redigere) return "";
+  return `<section aria-label="AI-tolker"><div class="kort slipp" data-slipp>
+<div><h2>Har du et referat eller notater?</h2><p class="morkdempet">Slipp filen her, s\xE5 foresl\xE5r portalen m\xF8tetype, dato, deltakere, saker og vedtak. Du kontrollerer og retter f\xF8r protokollen lages.</p></div>
+<div class="slipp-valg"><label class="knapp sekundar filknapp">Velg fil<input type="file" data-tolk accept=".pdf,.docx,.txt,.md,image/jpeg,image/png,image/webp,image/gif"></label>
+<span class="dempet">PDF, Word, tekst eller bilde. H\xF8yst 8 MB.</span></div>
+${t.status === "leser" ? `<p role="status"><strong>Leser dokumentet \u2026</strong> Det tar vanligvis under et halvt minutt.</p>` : ""}
+${t.feil ? `<p class="${t.kode ? "varsel-info" : "varsel-feil"}" role="alert">${e(t.feil)}</p>${t.kode === "testversjon" ? '<p><button class="knapp sekundar" type="button" data-tolk-eksempel>Vis et eksempel p\xE5 forslaget</button></p>' : ""}` : ""}
+<p class="dempet fot">Dokumentet sendes til Claude fra Anthropic for tolkning. Portalen lagrer det ikke. Slipp ikke dokumenter med f\xF8dselsnummer eller helseopplysninger.</p>
+</div></section>`;
+}
+var tolkMerke = (t = {}) => !t.fra ? "" : `<div class="varsel-info" role="status"><p><strong>${t.eksempel ? "Eksempel p\xE5 forslag. Ikke lest fra et dokument." : `Forslag lest fra ${e(t.fra)}.`}</strong> Kontroller hvert felt. Tolkeren kan ta feil, og det den ikke fant, st\xE5r tomt.</p>${t.usikkert?.length ? `<p>Tolkeren er usikker p\xE5 dette:</p><ul>${t.usikkert.map((x) => `<li>${e(x)}</li>`).join("")}</ul>` : ""}</div>`;
 var moteResultat = (o, res, kilde, kanLagre, ikkeLagreTekst) => !res ? "" : `${res.varsler.length ? `<section><h2>Dette b\xF8r du se p\xE5</h2><ul class="kontroller">${res.varsler.map((x) => `<li><span class="kontroll-merke nei" aria-hidden="true">!</span><div><div class="mangeltekst">${e(x)}</div></div></li>`).join("")}</ul></section>` : ""}
 <p class="morkdempet">${res.siste_innkalling ? `Innkallingen b\xF8r v\xE6re sendt senest ${e(dato(res.siste_innkalling))}. ` : ""}${e(FORBEHOLD)}</p>
 ${utkast("Utkast til innkalling", res.innkalling)}
 ${utkast("Utkast til protokoll", res.protokoll, kanLagre ? lagreSkjema(kilde, res.protokoll, true) : `<p class="dempet fot">${e(ikkeLagreTekst)}</p>`)}`;
 var sakfelt = (v, hjelp) => `<label class="felt"><span>Saker, \xE9n per linje. Skriv vedtaket etter kolon.</span><textarea name="saker" rows="5" placeholder="${e(hjelp)}">${v("saker")}</textarea></label>`;
 var enstemmigFelt = (felt) => `<label class="felt"><span>Var vedtakene enstemmige?</span><select name="enstemmig"><option value="nei">Ikke avklart</option><option value="ja"${felt.enstemmig === "ja" ? " selected" : ""}>Ja</option></select></label>`;
-function styremoteSide({ meg: meg2, o, felt = {}, res = null }) {
+function styremoteSide({ meg: meg2, o, felt = {}, res = null, tolker = {} }) {
   const v = (k, standard = "") => e(felt[k] ?? standard);
   const styreleder = (o.roller ?? []).find((r) => r.type === "styreleder")?.navn ?? "";
   return `${testbanner()}${toppMeny(meg2, mitt(o), "M\xF8ter og protokoller")}<main class="innhold">
 <div class="tittelrad"><div><h1>Styrem\xF8te</h1><p class="dempet">${e(o.navn)}. Portalen skriver innkalling og protokoll fra styret i Br\xF8nn\xF8ysund og det du fyller inn.</p></div></div>
 ${motefaner(o, "styre")}
+${tolkerflate(o, tolker)}${tolkMerke(tolker)}
 <section><form class="skjema kort" data-skjema="styremote"><fieldset><legend>M\xF8tet</legend>
 <div class="feltrad"><label class="felt smalt"><span>M\xF8te nr.</span><input name="nummer" inputmode="numeric" value="${v("nummer")}" autocomplete="off"></label><label class="felt"><span>M\xF8tedato</span><input name="dato" type="date" value="${v("dato")}"></label><label class="felt smalt"><span>Klokkeslett</span><input name="klokkeslett" value="${v("klokkeslett")}" placeholder="10.00" autocomplete="off"></label></div>
 <label class="felt"><span>M\xF8tested</span><input name="sted" value="${v("sted")}" autocomplete="off"></label>
@@ -1087,12 +1105,13 @@ ${enstemmigFelt(felt)}
 ${moteResultat(o, res, "styre-protokoll", o.i_styret, "Bare styret kan lagre styreprotokoller.")}
 </main>`;
 }
-function eogfSide({ meg: meg2, o, felt = {}, res = null }) {
+function eogfSide({ meg: meg2, o, felt = {}, res = null, tolker = {} }) {
   const v = (k, standard = "") => e(felt[k] ?? standard);
   const styreleder = (o.roller ?? []).find((r) => r.type === "styreleder")?.navn ?? "";
   return `${testbanner()}${toppMeny(meg2, mitt(o), "M\xF8ter og protokoller")}<main class="innhold">
 <div class="tittelrad"><div><h1>Ekstraordin\xE6r generalforsamling</h1><p class="dempet">${e(o.navn)}. Portalen skriver innkalling og protokoll fra selskapets opplysninger og aksjeeierboken.</p></div></div>
 ${motefaner(o, "eogf")}
+${tolkerflate(o, tolker)}${tolkMerke(tolker)}
 <section><form class="skjema kort" data-skjema="eogf"><fieldset><legend>M\xF8tet</legend>
 <div class="feltrad"><label class="felt"><span>M\xF8tedato</span><input name="dato" type="date" value="${v("dato")}"></label><label class="felt smalt"><span>Klokkeslett</span><input name="klokkeslett" value="${v("klokkeslett")}" placeholder="10.00" autocomplete="off"></label><label class="felt"><span>Dato innkallingen sendes</span><input name="innkalt_dato" type="date" value="${v("innkalt_dato")}"></label></div>
 <label class="felt"><span>M\xF8tested</span><input name="sted" value="${v("sted")}" autocomplete="off"></label>
@@ -1839,6 +1858,105 @@ function protokollKapitalforhoyelse(utkast2) {
   return { tekst: linjer.join("\n"), mangler: [...new Set(mangler2)] };
 }
 
+// src/tolker.mjs
+var MAKS_BYTE = 8 * 1024 * 1024;
+var BILDER = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+var STOTTET = ["application/pdf", "text/plain", ...BILDER];
+var streng = { type: "string" };
+var SKJEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["motetype", "dato", "klokkeslett", "sted", "moteleder", "medundertegner", "motenummer", "regnskapsar", "arsresultat", "utbytte", "enstemmig", "til_stede", "saker", "usikkert"],
+  properties: {
+    motetype: { type: "string", enum: ["styremote", "ordinaer_generalforsamling", "ekstraordinaer_generalforsamling", "ukjent"] },
+    dato: streng,
+    klokkeslett: streng,
+    sted: streng,
+    moteleder: streng,
+    medundertegner: streng,
+    motenummer: streng,
+    regnskapsar: streng,
+    arsresultat: streng,
+    utbytte: streng,
+    enstemmig: { type: "string", enum: ["ja", "nei", "ukjent"] },
+    til_stede: { type: "array", items: streng },
+    saker: { type: "array", items: { type: "object", additionalProperties: false, required: ["tittel", "vedtak"], properties: { tittel: streng, vedtak: streng } } },
+    usikkert: { type: "array", items: streng }
+  }
+};
+var linje = (v, maks = 200) => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, maks);
+var tall3 = (v) => {
+  const t = String(v ?? "").replace(/[\s\u00a0.]/g, "").replace("\u2212", "-");
+  return /^-?\d{1,15}$/.test(t) ? t : "";
+};
+function tolkSvar(svar) {
+  if (!svar || svar.type === "error") throw new Error("Tolkeren svarte med en feil.");
+  if (svar.stop_reason !== "end_turn") throw new Error(svar.stop_reason === "refusal" ? "Tolkeren ville ikke behandle dokumentet." : "Tolkeren ble ikke ferdig med dokumentet.");
+  const tekst2 = (svar.content ?? []).filter((b) => b.type === "text").at(-1)?.text;
+  let r;
+  try {
+    r = JSON.parse(tekst2);
+  } catch {
+    throw new Error("Tolkeren ga et svar som ikke kunne leses.");
+  }
+  if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("Tolkeren ga et svar som ikke kunne leses.");
+  const liste = (v) => Array.isArray(v) ? v : [];
+  return {
+    motetype: SKJEMA.properties.motetype.enum.includes(r.motetype) ? r.motetype : "ukjent",
+    dato: /^\d{4}-\d{2}-\d{2}$/.test(r.dato ?? "") && !Number.isNaN(Date.parse(r.dato)) ? r.dato : "",
+    klokkeslett: /^\d{1,2}[.:]\d{2}$/.test(linje(r.klokkeslett)) ? linje(r.klokkeslett).replace(":", ".") : "",
+    sted: linje(r.sted),
+    moteleder: linje(r.moteleder, 100),
+    medundertegner: linje(r.medundertegner, 100),
+    motenummer: /^\d{1,3}$/.test(linje(r.motenummer)) ? linje(r.motenummer) : "",
+    regnskapsar: /^(19|20)\d{2}$/.test(linje(r.regnskapsar)) ? linje(r.regnskapsar) : "",
+    arsresultat: tall3(r.arsresultat),
+    utbytte: tall3(r.utbytte),
+    enstemmig: r.enstemmig === "ja" ? "ja" : "nei",
+    til_stede: [...new Set(liste(r.til_stede).map((n) => linje(String(n ?? "").replace(/,/g, " "), 100)).filter(Boolean))].slice(0, 30),
+    saker: liste(r.saker).map((s) => ({ tittel: linje(s?.tittel, 160).replace(/:/g, " \u2013"), vedtak: linje(s?.vedtak, 1500) })).filter((s) => s.tittel).slice(0, 30),
+    usikkert: liste(r.usikkert).map((x) => linje(x, 300)).filter(Boolean).slice(0, 15)
+  };
+}
+function tilSkjema(r) {
+  const saker = r.saker.map((s) => s.vedtak ? `${s.tittel}: ${s.vedtak}` : s.tittel).join("\n");
+  const felles = { dato: r.dato, klokkeslett: r.klokkeslett, sted: r.sted, ...r.moteleder ? { moteleder: r.moteleder } : {}, enstemmig: r.enstemmig };
+  if (r.motetype === "styremote") return { fane: "styre", felt: { ...felles, nummer: r.motenummer, saker, ...r.til_stede.length ? { til_stede: r.til_stede.join(", ") } : {} } };
+  if (r.motetype === "ordinaer_generalforsamling") return { fane: "", felt: { ...felles, medundertegner: r.medundertegner, ...r.regnskapsar ? { ar: r.regnskapsar } : {}, arsresultat: r.arsresultat, utbytte: r.utbytte } };
+  if (r.motetype === "ekstraordinaer_generalforsamling") return { fane: "eogf", felt: { ...felles, medundertegner: r.medundertegner, saker } };
+  return null;
+}
+async function docxTilTekst(bytes, pakkUt2) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let slutt = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 66e3); i--) if (v.getUint32(i, true) === 101010256) {
+    slutt = i;
+    break;
+  }
+  if (slutt < 0) throw new Error("Filen er ikke et gyldig Word-dokument.");
+  let p = v.getUint32(slutt + 16, true);
+  const antall = v.getUint16(slutt + 10, true);
+  for (let n = 0; n < antall && p + 46 <= b.length; n++) {
+    if (v.getUint32(p, true) !== 33639248) break;
+    const metode = v.getUint16(p + 10, true), pakket = v.getUint32(p + 20, true), upakket = v.getUint32(p + 24, true);
+    const [nl, el, kl] = [v.getUint16(p + 28, true), v.getUint16(p + 30, true), v.getUint16(p + 32, true)];
+    const navn = new TextDecoder().decode(b.subarray(p + 46, p + 46 + nl));
+    if (navn === "word/document.xml") {
+      if (upakket > 20 * 1024 * 1024) throw new Error("Word-dokumentet er for stort.");
+      const lok = v.getUint32(p + 42, true);
+      const start2 = lok + 30 + v.getUint16(lok + 26, true) + v.getUint16(lok + 28, true);
+      const data = b.subarray(start2, start2 + pakket);
+      const xml = new TextDecoder().decode(metode === 0 ? data : metode === 8 ? await pakkUt2(data) : (() => {
+        throw new Error("Word-dokumentet kunne ikke pakkes ut.");
+      })());
+      return xml.replace(/<w:tab\b[^>]*\/>/g, "	").replace(/<w:br\b[^>]*\/>/g, "\n").replace(/<\/w:p>/g, "\n").replace(/<\/w:tc>/g, "	").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&amp;/g, "&").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    }
+    p += 46 + nl + el + kl;
+  }
+  throw new Error("Fant ingen tekst i Word-dokumentet.");
+}
+
 // src/brreg.mjs
 var ROLLEKODE = {
   LEDE: "styreleder",
@@ -2068,6 +2186,20 @@ function lagLiveApp({ url, nokkel, hent = (...a) => fetch(...a), lager: lager2 =
       return okt;
     },
     leggTilSelskap: (orgnr5) => medOkt((token) => funksjon("hent-selskap", { orgnr: orgnr5 }, token)),
+    // AI-tolkeren. Finnes ikke funksjonen på tjeneren, eller mangler den nøkkel, er tolkeren ikke slått på.
+    async tolkDokument(selskap2, fil) {
+      const av = () => Object.assign(new Error("AI-tolkeren er ikke sl\xE5tt p\xE5 enn\xE5."), { kode: "ikke_slatt_pa" });
+      let okt = les();
+      if (!okt) throw new Error("Du er ikke innlogget");
+      if (okt.expires_at && okt.expires_at * 1e3 < Date.now() + 3e4) okt = await forny();
+      if (!okt) throw new Error("\xD8kten er utl\xF8pt. Logg inn p\xE5 nytt.");
+      const svar = await funksjon("tolk-dokument", { selskap: selskap2, fil }, okt.access_token);
+      if (svar.status === 404) throw av();
+      const k = await svar.json().catch(() => null);
+      if (k?.kode === "ikke_slatt_pa") throw av();
+      if (!svar.ok || !k?.felt) throw new Error(k?.feil ?? "Dokumentet kunne ikke tolkes");
+      return k.felt;
+    },
     som() {
       return {
         rpc: (navn, args = {}) => {
@@ -2561,6 +2693,8 @@ var dok = { felt: {}, sjekk: null, protokoll: null };
 var gf = { felt: {}, res: null };
 var sm = { felt: {}, res: null };
 var eo = { felt: {}, res: null };
+var tolkFor = (o, fane) => tolk3.selskap !== o.id ? {} : tolk3.fra && tolk3.fane !== fane ? {} : tolk3;
+var tolk3 = {};
 var denne = (x, o) => x.selskap === o.id ? { felt: x.felt, res: x.res } : {};
 var sign = { feil: null };
 var innlogging = { feil: null, ukjent: null };
@@ -2640,6 +2774,7 @@ async function start() {
     });
     rot.addEventListener("click", klikk);
     rot.addEventListener("submit", sendSkjema);
+    lyttEtterFiler();
     await tegn();
     return;
   }
@@ -2667,6 +2802,7 @@ async function start() {
   });
   rot.addEventListener("click", klikk);
   rot.addEventListener("submit", sendSkjema);
+  lyttEtterFiler();
   await tegn();
 }
 async function klikk(ev) {
@@ -2776,6 +2912,107 @@ async function klikk(ev) {
     await tegn(false);
   }
 }
+async function lagMoteutkast(slag, f, selskap2) {
+  const bruker = app.som(uid);
+  const o = await bruker.rpc("selskap_oversikt", { selskap: selskap2 });
+  const bok = slag === "styremote" ? null : await bruker.rpc("selskap_aksjeeierbok", { selskap: selskap2 });
+  if (slag === "generalforsamling") Object.assign(gf, { selskap: selskap2, felt: f, res: ordinaerGeneralforsamling(gfGrunnlagFraSkjema(f, o, bok, idag())) });
+  else if (slag === "styremote") Object.assign(sm, { selskap: selskap2, felt: f, res: styremote(moteGrunnlagFraSkjema(f, o, bok, idag())) });
+  else Object.assign(eo, { selskap: selskap2, felt: f, res: ekstraordinaerGeneralforsamling(moteGrunnlagFraSkjema(f, o, bok, idag())) });
+}
+var tilBase64 = (bytes) => {
+  let t = "";
+  for (let i = 0; i < bytes.length; i += 32768) t += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(t);
+};
+var pakkUt = async (data) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+var BILDETYPER = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" };
+async function lesFil(file) {
+  if (file.size > MAKS_BYTE) throw new Error("Filen er for stor. Grensen er 8 MB.");
+  const ende = (file.name.split(".").pop() ?? "").toLowerCase();
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (ende === "pdf") return { type: "application/pdf", base64: tilBase64(bytes) };
+  if (ende === "docx") return { type: "text/plain", tekst: await docxTilTekst(bytes, pakkUt) };
+  if (ende === "txt" || ende === "md") return { type: "text/plain", tekst: new TextDecoder().decode(bytes) };
+  if (BILDETYPER[ende]) return { type: BILDETYPER[ende], base64: tilBase64(bytes) };
+  throw new Error(ende === "doc" ? "Eldre Word-filer (.doc) st\xF8ttes ikke. Lagre som .docx eller PDF." : "Filtypen st\xF8ttes ikke. Bruk PDF, Word, ren tekst eller bilde.");
+}
+async function brukForslag(felt, selskap2, merke) {
+  const s = tilSkjema(felt);
+  if (!s) {
+    Object.assign(tolk3, { status: null, feil: "Portalen fant ikke ut hvilken type m\xF8te dokumentet gjelder. Velg m\xF8tetype og fyll inn selv." });
+    await tegn(false);
+    return;
+  }
+  const utfylt = Object.fromEntries(Object.entries(s.felt).filter(([, v]) => v !== "" && v != null));
+  await lagMoteutkast({ styre: "styremote", eogf: "eogf", "": "generalforsamling" }[s.fane], utfylt, selskap2);
+  Object.keys(tolk3).forEach((k) => delete tolk3[k]);
+  Object.assign(tolk3, { selskap: selskap2, fane: s.fane, usikkert: felt.usikkert, ...merke });
+  const mal = `#/selskap/${selskap2}/moter${s.fane ? "/" + s.fane : ""}`;
+  if (location.hash === mal) await tegn(false);
+  else location.hash = mal;
+}
+async function tolkFil(file) {
+  const selskap2 = location.hash.split("/")[2];
+  Object.keys(tolk3).forEach((k) => delete tolk3[k]);
+  Object.assign(tolk3, { selskap: selskap2, status: "leser" });
+  await tegn(false);
+  try {
+    const fil = await lesFil(file);
+    const felt = await app.tolkDokument(selskap2, fil);
+    await brukForslag(felt, selskap2, { fra: file.name });
+  } catch (err) {
+    Object.assign(tolk3, { status: null, feil: err?.message ?? "Dokumentet kunne ikke tolkes", kode: err?.kode ?? null });
+    await tegn(false);
+  }
+}
+async function visEksempel() {
+  const selskap2 = location.hash.split("/")[2];
+  const o = await app.som(uid).rpc("selskap_oversikt", { selskap: selskap2 });
+  const styre = (o.roller ?? []).filter((r) => r.type === "styreleder" || r.type === "styremedlem").map((r) => r.navn);
+  const felt = tolkSvar({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({
+    motetype: "styremote",
+    dato: "2027-01-14",
+    klokkeslett: "10.00",
+    sted: "Selskapets kontor",
+    moteleder: styre[0] ?? "",
+    medundertegner: "",
+    motenummer: "1",
+    regnskapsar: "",
+    arsresultat: "",
+    utbytte: "",
+    enstemmig: "ja",
+    til_stede: styre,
+    saker: [{ tittel: "Budsjett 2027", vedtak: "Budsjettet ble vedtatt slik det ble lagt fram." }, { tittel: "Ny leieavtale", vedtak: "" }],
+    usikkert: ["Det st\xE5r ikke hva styret vedtok om ny leieavtale."]
+  }) }] });
+  await brukForslag(felt, selskap2, { fra: "eksempel", eksempel: true });
+}
+function lyttEtterFiler() {
+  rot.addEventListener("change", (ev) => {
+    const inn = ev.target.closest("input[data-tolk]");
+    if (inn?.files?.[0]) tolkFil(inn.files[0]);
+  });
+  rot.addEventListener("dragover", (ev) => {
+    const flate = ev.target.closest("[data-slipp]");
+    if (flate) {
+      ev.preventDefault();
+      flate.classList.add("over");
+    }
+  });
+  rot.addEventListener("dragleave", (ev) => ev.target.closest("[data-slipp]")?.classList.remove("over"));
+  rot.addEventListener("drop", (ev) => {
+    const flate = ev.target.closest("[data-slipp]");
+    if (!flate) return;
+    ev.preventDefault();
+    flate.classList.remove("over");
+    const fil = ev.dataTransfer?.files?.[0];
+    if (fil) tolkFil(fil);
+  });
+  rot.addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-tolk-eksempel]")) visEksempel();
+  });
+}
 async function sendSkjema(ev) {
   const skjema = ev.target.closest("[data-skjema]");
   if (!skjema) return;
@@ -2822,28 +3059,9 @@ async function sendSkjema(ev) {
     await tegn(false);
     return;
   }
-  if (skjema.dataset.skjema === "styremote" || skjema.dataset.skjema === "eogf") {
-    const o = await bruker.rpc("selskap_oversikt", { selskap: selskap2 });
-    const bok = skjema.dataset.skjema === "eogf" ? await bruker.rpc("selskap_aksjeeierbok", { selskap: selskap2 }) : null;
-    const g = moteGrunnlagFraSkjema(f, o, bok, idag());
-    if (skjema.dataset.skjema === "styremote") {
-      sm.selskap = selskap2;
-      sm.felt = f;
-      sm.res = styremote(g);
-    } else {
-      eo.selskap = selskap2;
-      eo.felt = f;
-      eo.res = ekstraordinaerGeneralforsamling(g);
-    }
-    await tegn(false);
-    return;
-  }
-  if (skjema.dataset.skjema === "generalforsamling") {
-    const o = await bruker.rpc("selskap_oversikt", { selskap: selskap2 });
-    const bok = await bruker.rpc("selskap_aksjeeierbok", { selskap: selskap2 });
-    gf.selskap = selskap2;
-    gf.felt = f;
-    gf.res = ordinaerGeneralforsamling(gfGrunnlagFraSkjema(f, o, bok, idag()));
+  if (["styremote", "eogf", "generalforsamling"].includes(skjema.dataset.skjema)) {
+    Object.keys(tolk3).forEach((k) => delete tolk3[k]);
+    await lagMoteutkast(skjema.dataset.skjema, f, selskap2);
     await tegn(false);
     return;
   }
@@ -2927,7 +3145,7 @@ async function tegn(tilTopp = true) {
         const liste = await bruker.rpc("selskap_dokumenter", { selskap: o.id });
         const d = sti[3] ? await bruker.rpc("dokument_detalj", { dokument: sti[3] }) : null;
         rot.innerHTML = d && d.selskap_id === o.id ? signerDokument({ meg, o, d, liste, ...sign }) : signering({ meg, o, liste });
-      } else if (sti[2] === "moter") rot.innerHTML = sti[3] === "styre" ? styremoteSide({ meg, o, ...denne(sm, o) }) : sti[3] === "eogf" ? eogfSide({ meg, o, ...denne(eo, o) }) : moter({ meg, o, ...denne(gf, o), idag: idag() });
+      } else if (sti[2] === "moter") rot.innerHTML = sti[3] === "styre" ? styremoteSide({ meg, o, ...denne(sm, o), tolker: tolkFor(o, "styre") }) : sti[3] === "eogf" ? eogfSide({ meg, o, ...denne(eo, o), tolker: tolkFor(o, "eogf") }) : moter({ meg, o, ...denne(gf, o), idag: idag(), tolker: tolkFor(o, "") });
       else if (sti[2] === "dokumenter") rot.innerHTML = dokumenter({ meg, o, ...dok });
       else if (sti[2] === "frister") {
         const frister2 = await bruker.rpc("selskap_frister", { selskap: o.id });
