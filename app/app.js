@@ -278,7 +278,7 @@ async function leggInnTestdata(db, { noraqEnhet, noraqRoller }) {
   await stift(lie, "2012-01-10", [{ ...ANDERS, antall: 200 }]);
   await db.query(`select aksje_utbytte($1, '2026-06-20', '{"belop_per_aksje": 50}')`, [bryggekanten]);
   const komplette = [fjordlys, kaikanten, bryggekanten, lie];
-  await db.query(`update person set fnr_kryptert = '\\x00' where id in (select person_id from aksjonaer where selskap_id = any($1))`, [komplette]);
+  await db.query(`insert into privat.aksjonaer_fnr (aksjonaer_id, kryptert) select a.id, '\\x00' from aksjonaer a where a.person_id is not null and a.selskap_id = any($1) on conflict do nothing`, [komplette]);
   await db.query(`update aksjonaer set adresse = 'Havnegata 1', postnr = '8800', poststed = 'Sandnessj\xF8en' where selskap_id = any($1)`, [komplette]);
   for (const s of [noraq, fjordlys, holding, nordvik, kaikanten, bryggekanten, lie]) await db.query("select lag_aksjonaeroppgave($1, 2026)", [s]);
   for (const s of [noraq, fjordlys, holding, nordvik, kaikanten, bryggekanten, lie]) await opprettFrister(db, s, 2027);
@@ -292,7 +292,7 @@ async function leggInnArkivdata(db, { fjordlys }) {
   BRUKER.eva = U(6);
   await db.query("select aksje_overdragelse($1, 13, 15, $2::jsonb, $3, $4::jsonb)", [fjordlys, j(EVA), "2023-04-01", j({ vederlag: 45e3 })]);
   const eva = (await en("select knytt_innlogget($1, $2, $3) as id", [BRUKER.eva, EVA.navn, EVA.fodselsdato])).id;
-  await db.query(`update person set fnr_kryptert = '\\x00' where id = $1`, [eva]);
+  await db.query(`insert into privat.aksjonaer_fnr (aksjonaer_id, kryptert) select a.id, '\\x00' from aksjonaer a where a.person_id is not null and a.person_id = $1 on conflict do nothing`, [eva]);
   await db.query(`update aksjonaer set adresse = 'Strandveien 4', postnr = '8800', poststed = 'Sandnessj\xF8en' where selskap_id = $1 and person_id = $2`, [fjordlys, eva]);
   await db.query("select lag_aksjonaeroppgave($1, 2026)", [fjordlys]);
   if ((await en(`select to_regclass('testperson') as t`)).t) await db.query("insert into testperson values ($1, $2, 5)", [eva, "Aksjon\xE6r i Fjordlys Eiendom AS, ingen rolle"]);
@@ -2680,7 +2680,315 @@ var konsernkart_default = "-- Styrbord: eierskap gjennom holdingselskap, og kons
 var opplasting_default = "-- Styrbord: opplasting av eldre, signerte dokumenter til arkivet.\n-- Filen ligger i databasen og kan bare n\xE5s gjennom funksjonene her, som f\xF8lger de samme innsynsreglene som resten av arkivet.\n-- Portalen kan ikke kontrollere signaturene p\xE5 et opplastet dokument. Det merkes derfor som opplastet, ikke som signert i portalen.\n\nalter table dokument add column kilde text not null default 'portal' check (kilde in ('portal', 'opplastet'));\n\ncreate table dokument_fil (\n  dokument_id uuid primary key references dokument on delete cascade,\n  filnavn text not null,\n  mime text not null check (mime in ('application/pdf', 'image/jpeg', 'image/png')),\n  storrelse int not null check (storrelse > 0 and storrelse <= 5242880),\n  sha256 text not null,\n  innhold bytea not null,\n  lastet_opp_av uuid references person,\n  lastet_opp timestamptz not null default now()\n);\n-- Ingen leseregel: tabellen n\xE5s bare gjennom funksjonene under.\nalter table dokument_fil enable row level security;\nrevoke all on dokument_fil from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on dokument_fil from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on dokument_fil from authenticated; end if;\nend $$;\n\ncreate function last_opp_dokument(p_selskap uuid, p_organ dokument_organ, p_tittel text, p_motedato date, p_filnavn text, p_mime text, p_base64 text) returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_id uuid; v_fil bytea; v_navn text := left(regexp_replace(coalesce(btrim(p_filnavn), ''), '[\\\\/[:cntrl:]]', '_', 'g'), 200);\nbegin\n  if min_person_id() is null or not kan_redigere(p_selskap) then raise exception 'Du har ikke myndighet til \xE5 legge inn dokumenter for selskapet'; end if;\n  if p_organ is null then raise exception 'Velg hvilket organ dokumentet h\xF8rer til'; end if;\n  if p_organ = 'styre' and not i_styret(p_selskap) then raise exception 'Bare styret kan legge inn styredokumenter'; end if;\n  if coalesce(btrim(p_tittel), '') = '' then raise exception 'Dokumentet m\xE5 ha en tittel'; end if;\n  if p_motedato is null then raise exception 'Oppgi m\xF8tedato eller dokumentets dato'; end if;\n  if p_motedato > current_date then raise exception 'Datoen kan ikke v\xE6re fram i tid for et dokument som allerede er signert'; end if;\n  if p_mime not in ('application/pdf', 'image/jpeg', 'image/png') then raise exception 'Bare PDF, JPEG og PNG kan lastes opp'; end if;\n  if length(coalesce(p_base64, '')) > 7200000 then raise exception 'Filen er for stor. Grensen er 5 MB.'; end if;\n  begin v_fil := decode(p_base64, 'base64'); exception when others then raise exception 'Filen kunne ikke leses'; end;\n  if v_fil is null or length(v_fil) = 0 then raise exception 'Filen er tom'; end if;\n  if length(v_fil) > 5242880 then raise exception 'Filen er for stor. Grensen er 5 MB.'; end if;\n  -- Innholdet m\xE5 stemme med filtypen. Det hindrer at noe annet lastes opp under navnet PDF.\n  if (p_mime = 'application/pdf' and substring(v_fil from 1 for 5) <> '\\x255044462d'::bytea)\n     or (p_mime = 'image/jpeg' and substring(v_fil from 1 for 3) <> '\\xffd8ff'::bytea)\n     or (p_mime = 'image/png' and substring(v_fil from 1 for 8) <> '\\x89504e470d0a1a0a'::bytea) then\n    raise exception 'Innholdet i filen stemmer ikke med filtypen';\n  end if;\n  if v_navn = '' then v_navn := 'dokument'; end if;\n  insert into dokument (selskap_id, type, tittel, status, innhold, opprettet_av, organ, motedato, kilde)\n  values (p_selskap, case when p_organ = 'avtale' then 'avtale' when p_organ = 'selskap' then 'dokument' else 'protokoll' end,\n          left(btrim(p_tittel), 200), 'arkivert', null, min_person_id(), p_organ, p_motedato, 'opplastet') returning id into v_id;\n  insert into dokument_fil (dokument_id, filnavn, mime, storrelse, sha256, innhold, lastet_opp_av)\n  values (v_id, v_navn, p_mime, length(v_fil), encode(sha256(v_fil), 'hex'), v_fil, min_person_id());\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (p_selskap, min_person_id(), 'dokument_lastet_opp', jsonb_build_object('dokument', v_id, 'tittel', left(btrim(p_tittel), 200), 'organ', p_organ, 'sha256', encode(sha256(v_fil), 'hex')));\n  return v_id;\nend $$;\n\n-- Selve filen, for den som har innsyn i dokumentet.\ncreate function dokument_fil_hent(p_dokument uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select jsonb_build_object('filnavn', f.filnavn, 'mime', f.mime, 'storrelse', f.storrelse, 'sha256', f.sha256, 'base64', translate(encode(f.innhold, 'base64'), E'\\n', ''))\n  from dokument d join dokument_fil f on f.dokument_id = d.id\n  where d.id = p_dokument and kan_se_dokument(d)\n$$;\n\n-- Et opplastet dokument kan fjernes av den som la det inn, eller av styreleder og daglig leder. Det loggf\xF8res.\ncreate function slett_opplastet_dokument(p_dokument uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare d dokument;\nbegin\n  select * into d from dokument where id = p_dokument;\n  if d.id is null or min_person_id() is null or not kan_se_dokument(d) then raise exception 'Dokumentet finnes ikke'; end if;\n  if d.kilde <> 'opplastet' then raise exception 'Bare opplastede dokumenter kan fjernes her'; end if;\n  if not (d.opprettet_av = min_person_id() or er_admin(d.selskap_id)) then raise exception 'Du har ikke myndighet til \xE5 fjerne dokumentet'; end if;\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (d.selskap_id, min_person_id(), 'opplastet_dokument_fjernet', jsonb_build_object('dokument', d.id, 'tittel', d.tittel, 'organ', d.organ, 'sha256', (select sha256 from dokument_fil where dokument_id = d.id)));\n  delete from dokument where id = d.id;\nend $$;\n\n-- Arkivlisten og dokumentvisningen f\xE5r med om dokumentet er lastet opp, og opplysninger om filen (ikke innholdet).\ncreate or replace function selskap_arkiv(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when min_person_id() is null or not (har_tilgang(p_selskap) or er_aksjonaer(p_selskap)) then null else jsonb_build_object(\n    'selskap', jsonb_build_object('id', s.id, 'navn', s.navn, 'orgnr', s.orgnr),\n    'i_styret', i_styret(p_selskap), 'aksjonaer', er_aksjonaer(p_selskap), 'fullmakt', har_fullmakt(p_selskap),\n    'bare_aksjonaer', not har_tilgang(p_selskap), 'kan_redigere', kan_redigere(p_selskap),\n    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', d.id, 'organ', d.organ, 'type', d.type, 'tittel', d.tittel, 'status', d.status, 'kilde', d.kilde,\n        'motedato', d.motedato, 'dato', coalesce(d.motedato, d.signert_tid::date, d.opprettet::date),\n        'signert_tid', d.signert_tid,\n        'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid) order by p.navn)\n            from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id\n            where x.dokument_id = d.id), '[]'))\n        order by coalesce(d.motedato, d.signert_tid::date, d.opprettet::date) desc, d.opprettet desc)\n      from dokument d where d.selskap_id = p_selskap and kan_se_dokument(d)), '[]')) end\n  from selskap s where s.id = p_selskap\n$$;\n\ncreate or replace function arkiv_dokument(p_dokument uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select jsonb_build_object('id', d.id, 'selskap_id', d.selskap_id, 'organ', d.organ, 'type', d.type, 'tittel', d.tittel, 'status', d.status, 'kilde', d.kilde,\n    'motedato', d.motedato, 'innhold', d.innhold, 'sha256', coalesce(f.sha256, d.innhold_sha256, fingeravtrykk(d.innhold)),\n    'uendret', case when f.dokument_id is not null then f.sha256 = encode(sha256(f.innhold), 'hex') else d.innhold_sha256 is null or d.innhold_sha256 = fingeravtrykk(d.innhold) end,\n    'signert_tid', d.signert_tid,\n    'fil', case when f.dokument_id is null then null else jsonb_build_object('filnavn', f.filnavn, 'mime', f.mime, 'storrelse', f.storrelse, 'lastet_opp', f.lastet_opp, 'lastet_opp_av', (select navn from person where id = f.lastet_opp_av)) end,\n    'kan_fjerne', d.kilde = 'opplastet' and (d.opprettet_av = min_person_id() or er_admin(d.selskap_id)),\n    'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode) order by p.navn)\n        from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id\n        where x.dokument_id = d.id), '[]'))\n  from dokument d left join dokument_fil f on f.dokument_id = d.id where d.id = p_dokument and kan_se_dokument(d)\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['last_opp_dokument(uuid, dokument_organ, text, date, text, text, text)', 'dokument_fil_hent(uuid)', 'slett_opplastet_dokument(uuid)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
 
 // supabase/migrations/0017_fodselsnummer.sql
-var fodselsnummer_default = "-- Styrbord: kryptert lagring av f\xF8dselsnummer.\n-- Nummeret skrives bare gjennom funksjonen under, lagres kryptert, og kan aldri leses av innloggede eller anonyme.\n-- Krypteringsn\xF8kkelen ligger i et eget skjema som ikke er \xE5pent gjennom API-et. Den ligger likevel i samme database:\n-- det beskytter mot lesing gjennom API-et og mot at tabellen kommer p\xE5 avveie, ikke mot en som har full tilgang til databasen.\n\ndo $$ begin\n  begin create extension if not exists pgcrypto; exception when others then raise notice 'pgcrypto er ikke tilgjengelig. F\xF8dselsnummer kan ikke lagres i denne databasen.'; end;\nend $$;\n\ncreate schema if not exists privat;\nrevoke all on schema privat from public;\ncreate table privat.nokkel (navn text primary key, verdi text not null, opprettet timestamptz not null default now());\ncreate table privat.innstilling (navn text primary key, verdi text not null);\nrevoke all on all tables in schema privat from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on schema privat from anon; revoke all on all tables in schema privat from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on schema privat from authenticated; revoke all on all tables in schema privat from authenticated; end if;\nend $$;\n-- N\xF8kkelen lages i databasen og forlater den aldri.\ninsert into privat.nokkel (navn, verdi) values ('fnr', replace(gen_random_uuid()::text || gen_random_uuid()::text || gen_random_uuid()::text, '-', ''));\n-- Syntetiske testnumre (m\xE5ned + 80) godtas bare n\xE5r dette er sl\xE5tt p\xE5. Det er av i produksjon.\ninsert into privat.innstilling (navn, verdi) values ('tillat_syntetisk_fnr', 'nei');\n\n-- Gyldig f\xF8dselsnummer eller D-nummer: elleve sifre, gyldig dato og to kontrollsifre.\ncreate function gyldig_fodselsnummer(p_fnr text, p_syntetisk boolean default false) returns boolean\nlanguage plpgsql immutable as $$\ndeclare s int[]; d int; m int; k1 int; k2 int; v1 int[] := array[3,7,6,1,8,9,4,5,2]; v2 int[] := array[5,4,3,2,7,6,5,4,3,2]; i int; sum1 int := 0; sum2 int := 0;\nbegin\n  if p_fnr is null or p_fnr !~ '^[0-9]{11}$' then return false; end if;\n  s := (select array_agg(c::int) from regexp_split_to_table(p_fnr, '') c);\n  d := s[1] * 10 + s[2]; m := s[3] * 10 + s[4];\n  if d > 40 then d := d - 40; end if;                       -- D-nummer\n  if m > 80 then if not p_syntetisk then return false; end if; m := m - 80; end if;   -- syntetisk testnummer\n  if d < 1 or d > 31 or m < 1 or m > 12 then return false; end if;\n  for i in 1..9 loop sum1 := sum1 + s[i] * v1[i]; end loop;\n  k1 := (11 - sum1 % 11) % 11;\n  if k1 = 10 or k1 <> s[10] then return false; end if;\n  for i in 1..10 loop sum2 := sum2 + s[i] * v2[i]; end loop;\n  k2 := (11 - sum2 % 11) % 11;\n  return k2 <> 10 and k2 = s[11];\nend $$;\n\n-- F\xF8dselsnummer for en aksjon\xE6r. Bare den som kan redigere selskapet, kan legge det inn.\n-- Funksjonen gir aldri nummeret tilbake, og det skrives ikke i loggen.\ncreate function sett_aksjonaer_fodselsnummer(p_aksjonaer uuid, p_fnr text) returns void\nlanguage plpgsql security definer set search_path = public, extensions as $$\ndeclare a aksjonaer; pe person; v_fnr text := regexp_replace(coalesce(p_fnr, ''), '[\\s.]', '', 'g'); v_syn boolean; v_dag int; v_mnd int;\nbegin\n  select * into a from aksjonaer where id = p_aksjonaer;\n  if a.id is null or min_person_id() is null or not kan_redigere(a.selskap_id) then raise exception 'Du kan ikke endre denne aksjon\xE6ren'; end if;\n  if a.person_id is null then raise exception 'Aksjon\xE6ren er et selskap og har ikke f\xF8dselsnummer'; end if;\n  if not exists (select 1 from pg_extension where extname = 'pgcrypto') then raise exception 'Kryptert lagring er ikke tilgjengelig her. F\xF8dselsnummeret er ikke lagret.'; end if;\n  v_syn := coalesce((select verdi = 'ja' from privat.innstilling where navn = 'tillat_syntetisk_fnr'), false);\n  if not gyldig_fodselsnummer(v_fnr, v_syn) then raise exception 'F\xF8dselsnummeret er ikke gyldig. Kontroller sifrene.'; end if;\n  select * into pe from person where id = a.person_id;\n  -- Nummeret m\xE5 stemme med f\xF8dselsdatoen portalen har fra f\xF8r. Det fanger opp at nummeret legges p\xE5 feil person.\n  if pe.fodselsdato is not null then\n    v_dag := substr(v_fnr, 1, 2)::int; v_mnd := substr(v_fnr, 3, 2)::int;\n    if v_dag > 40 then v_dag := v_dag - 40; end if;\n    if v_mnd > 80 then v_mnd := v_mnd - 80; end if;\n    if v_dag <> extract(day from pe.fodselsdato) or v_mnd <> extract(month from pe.fodselsdato) or substr(v_fnr, 5, 2) <> to_char(pe.fodselsdato, 'YY') then\n      raise exception 'F\xF8dselsnummeret stemmer ikke med f\xF8dselsdatoen som er registrert p\xE5 personen';\n    end if;\n  end if;\n  update person set fnr_kryptert = pgp_sym_encrypt(v_fnr, (select verdi from privat.nokkel where navn = 'fnr')) where id = pe.id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (a.selskap_id, min_person_id(), 'fodselsnummer_lagret', jsonb_build_object('aksjonaer', a.id));\n  perform oppdater_apne_forslag(a.selskap_id);\nend $$;\n\n-- Bare tjeneren kan lese nummeret, n\xE5r oppgaven skal sendes til Skatteetaten. Verken innloggede eller anonyme kan kj\xF8re denne.\ncreate function fodselsnummer_for_innsending(p_person uuid) returns text\nlanguage plpgsql stable security definer set search_path = public, extensions as $$\ndeclare v bytea;\nbegin\n  select fnr_kryptert into v from person where id = p_person;\n  if v is null or length(v) < 2 then return null; end if;\n  return pgp_sym_decrypt(v, (select verdi from privat.nokkel where navn = 'fnr'));\nend $$;\n\nrevoke execute on function sett_aksjonaer_fodselsnummer(uuid, text) from public;\nrevoke execute on function fodselsnummer_for_innsending(uuid) from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then\n    revoke execute on function sett_aksjonaer_fodselsnummer(uuid, text) from anon;\n    revoke execute on function fodselsnummer_for_innsending(uuid) from anon;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then\n    grant execute on function sett_aksjonaer_fodselsnummer(uuid, text) to authenticated;\n    revoke execute on function fodselsnummer_for_innsending(uuid) from authenticated;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'service_role') then grant execute on function fodselsnummer_for_innsending(uuid) to service_role; end if;\nend $$;\n";
+var fodselsnummer_default = "-- Styrbord: kryptert lagring av f\xF8dselsnummer.\n-- Nummeret skrives bare gjennom funksjonen under, lagres kryptert, og kan aldri leses av innloggede eller anonyme.\n-- Krypteringsn\xF8kkelen ligger i et eget skjema som ikke er \xE5pent gjennom API-et. Den ligger likevel i samme database:\n-- det beskytter mot lesing gjennom API-et og mot at tabellen kommer p\xE5 avveie, ikke mot en som har full tilgang til databasen.\n\ndo $$ begin\n  begin create extension if not exists pgcrypto; exception when others then raise notice 'pgcrypto er ikke tilgjengelig. F\xF8dselsnummer kan ikke lagres i denne databasen.'; end;\nend $$;\n\ncreate schema if not exists privat;\nrevoke all on schema privat from public;\ncreate table privat.nokkel (navn text primary key, verdi text not null, opprettet timestamptz not null default now());\ncreate table privat.innstilling (navn text primary key, verdi text not null);\n-- Radniv\xE5sikkerhet uten regler: bare funksjonene under, som kj\xF8rer som eier, n\xE5r tabellene.\nalter table privat.nokkel enable row level security;\nalter table privat.innstilling enable row level security;\nrevoke all on all tables in schema privat from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on schema privat from anon; revoke all on all tables in schema privat from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on schema privat from authenticated; revoke all on all tables in schema privat from authenticated; end if;\nend $$;\n-- N\xF8kkelen lages i databasen og forlater den aldri.\ninsert into privat.nokkel (navn, verdi) values ('fnr', replace(gen_random_uuid()::text || gen_random_uuid()::text || gen_random_uuid()::text, '-', ''));\n-- Syntetiske testnumre (m\xE5ned + 80) godtas bare n\xE5r dette er sl\xE5tt p\xE5. Det er av i produksjon.\ninsert into privat.innstilling (navn, verdi) values ('tillat_syntetisk_fnr', 'nei');\n\n-- Gyldig f\xF8dselsnummer eller D-nummer: elleve sifre, gyldig dato og to kontrollsifre.\ncreate function gyldig_fodselsnummer(p_fnr text, p_syntetisk boolean default false) returns boolean\nlanguage plpgsql immutable as $$\ndeclare s int[]; d int; m int; k1 int; k2 int; v1 int[] := array[3,7,6,1,8,9,4,5,2]; v2 int[] := array[5,4,3,2,7,6,5,4,3,2]; i int; sum1 int := 0; sum2 int := 0;\nbegin\n  if p_fnr is null or p_fnr !~ '^[0-9]{11}$' then return false; end if;\n  s := (select array_agg(c::int) from regexp_split_to_table(p_fnr, '') c);\n  d := s[1] * 10 + s[2]; m := s[3] * 10 + s[4];\n  if d > 40 then d := d - 40; end if;                       -- D-nummer\n  if m > 80 then if not p_syntetisk then return false; end if; m := m - 80; end if;   -- syntetisk testnummer\n  if d < 1 or d > 31 or m < 1 or m > 12 then return false; end if;\n  for i in 1..9 loop sum1 := sum1 + s[i] * v1[i]; end loop;\n  k1 := (11 - sum1 % 11) % 11;\n  if k1 = 10 or k1 <> s[10] then return false; end if;\n  for i in 1..10 loop sum2 := sum2 + s[i] * v2[i]; end loop;\n  k2 := (11 - sum2 % 11) % 11;\n  return k2 <> 10 and k2 = s[11];\nend $$;\n\n-- F\xF8dselsnummer for en aksjon\xE6r. Bare den som kan redigere selskapet, kan legge det inn.\n-- Funksjonen gir aldri nummeret tilbake, og det skrives ikke i loggen.\ncreate function sett_aksjonaer_fodselsnummer(p_aksjonaer uuid, p_fnr text) returns void\nlanguage plpgsql security definer set search_path = public, extensions as $$\ndeclare a aksjonaer; pe person; v_fnr text := regexp_replace(coalesce(p_fnr, ''), '[\\s.]', '', 'g'); v_syn boolean; v_dag int; v_mnd int;\nbegin\n  select * into a from aksjonaer where id = p_aksjonaer;\n  if a.id is null or min_person_id() is null or not kan_redigere(a.selskap_id) then raise exception 'Du kan ikke endre denne aksjon\xE6ren'; end if;\n  if a.person_id is null then raise exception 'Aksjon\xE6ren er et selskap og har ikke f\xF8dselsnummer'; end if;\n  if not exists (select 1 from pg_extension where extname = 'pgcrypto') then raise exception 'Kryptert lagring er ikke tilgjengelig her. F\xF8dselsnummeret er ikke lagret.'; end if;\n  v_syn := coalesce((select verdi = 'ja' from privat.innstilling where navn = 'tillat_syntetisk_fnr'), false);\n  if not gyldig_fodselsnummer(v_fnr, v_syn) then raise exception 'F\xF8dselsnummeret er ikke gyldig. Kontroller sifrene.'; end if;\n  select * into pe from person where id = a.person_id;\n  -- Nummeret m\xE5 stemme med f\xF8dselsdatoen portalen har fra f\xF8r. Det fanger opp at nummeret legges p\xE5 feil person.\n  if pe.fodselsdato is not null then\n    v_dag := substr(v_fnr, 1, 2)::int; v_mnd := substr(v_fnr, 3, 2)::int;\n    if v_dag > 40 then v_dag := v_dag - 40; end if;\n    if v_mnd > 80 then v_mnd := v_mnd - 80; end if;\n    if v_dag <> extract(day from pe.fodselsdato) or v_mnd <> extract(month from pe.fodselsdato) or substr(v_fnr, 5, 2) <> to_char(pe.fodselsdato, 'YY') then\n      raise exception 'F\xF8dselsnummeret stemmer ikke med f\xF8dselsdatoen som er registrert p\xE5 personen';\n    end if;\n  end if;\n  update person set fnr_kryptert = pgp_sym_encrypt(v_fnr, (select verdi from privat.nokkel where navn = 'fnr')) where id = pe.id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (a.selskap_id, min_person_id(), 'fodselsnummer_lagret', jsonb_build_object('aksjonaer', a.id));\n  perform oppdater_apne_forslag(a.selskap_id);\nend $$;\n\n-- Bare tjeneren kan lese nummeret, n\xE5r oppgaven skal sendes til Skatteetaten. Verken innloggede eller anonyme kan kj\xF8re denne.\ncreate function fodselsnummer_for_innsending(p_person uuid) returns text\nlanguage plpgsql stable security definer set search_path = public, extensions as $$\ndeclare v bytea;\nbegin\n  select fnr_kryptert into v from person where id = p_person;\n  if v is null or length(v) < 2 then return null; end if;\n  return pgp_sym_decrypt(v, (select verdi from privat.nokkel where navn = 'fnr'));\nend $$;\n\nrevoke execute on function sett_aksjonaer_fodselsnummer(uuid, text) from public;\nrevoke execute on function fodselsnummer_for_innsending(uuid) from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then\n    revoke execute on function sett_aksjonaer_fodselsnummer(uuid, text) from anon;\n    revoke execute on function fodselsnummer_for_innsending(uuid) from anon;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then\n    grant execute on function sett_aksjonaer_fodselsnummer(uuid, text) to authenticated;\n    revoke execute on function fodselsnummer_for_innsending(uuid) from authenticated;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'service_role') then grant execute on function fodselsnummer_for_innsending(uuid) to service_role; end if;\nend $$;\n";
+
+// supabase/migrations/0018_etter_gjennomgang.sql
+var etter_gjennomgang_default = `-- Styrbord: rettelser etter den uavhengige sikkerhetsgjennomgangen 31. desember (se GJENNOMGANG.md).
+
+-- Funn 13: innloggede og anonyme skal ikke kunne t\xF8mme tabeller, lage utl\xF8sere eller fremmedn\xF8kler.
+revoke truncate, trigger, references on all tables in schema public from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke truncate, trigger, references on all tables in schema public from anon;
+    alter default privileges in schema public revoke truncate, trigger, references on tables from anon;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    revoke truncate, trigger, references on all tables in schema public from authenticated;
+    alter default privileges in schema public revoke truncate, trigger, references on tables from authenticated;
+  end if;
+end $$;
+
+-- Funn 5: den som ikke har innsyn i dokumentet, kan heller ikke sende, trekke eller slette det.
+create or replace function send_til_signering(p_dokument uuid, p_personer uuid[]) returns void
+language plpgsql security definer set search_path = public as $$
+declare d dokument; v_uten int;
+begin
+  select * into d from dokument where id = p_dokument for update;
+  if d.id is null or min_person_id() is null or not kan_redigere(d.selskap_id) or not kan_se_dokument(d) then raise exception 'Du har ikke myndighet til \xE5 sende dokumentet til signering'; end if;
+  if d.status <> 'utkast' then raise exception 'Dokumentet er allerede sendt til signering'; end if;
+  if p_personer is null or cardinality(p_personer) = 0 then raise exception 'Velg minst \xE9n som skal signere'; end if;
+  select count(*) into v_uten from unnest(p_personer) x
+   where not exists (select 1 from rolle r where r.selskap_id = d.selskap_id and r.person_id = x and r.gyldig_til is null);
+  if v_uten > 0 then raise exception 'Alle som skal signere, m\xE5 ha en rolle i selskapet'; end if;
+  insert into signatar (dokument_id, person_id) select distinct p_dokument, x from unnest(p_personer) x;
+  update dokument set status = 'til_signering', innhold_sha256 = fingeravtrykk(innhold), sendt_tid = now() where id = p_dokument;
+  insert into logg (selskap_id, person_id, handling, detaljer)
+  values (d.selskap_id, min_person_id(), 'sendt_til_signering', jsonb_build_object('dokument', p_dokument, 'signatarer', to_jsonb(p_personer), 'sha256', fingeravtrykk(d.innhold)));
+end $$;
+create or replace function trekk_signering(p_dokument uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare d dokument;
+begin
+  select * into d from dokument where id = p_dokument for update;
+  if d.id is null or min_person_id() is null or not kan_redigere(d.selskap_id) or not kan_se_dokument(d) then raise exception 'Du har ikke myndighet til \xE5 trekke dokumentet'; end if;
+  if d.status <> 'til_signering' then raise exception 'Dokumentet er ikke til signering'; end if;
+  if exists (select 1 from signatur where dokument_id = p_dokument) then raise exception 'Noen har allerede signert. Dokumentet kan ikke trekkes'; end if;
+  delete from signatar where dokument_id = p_dokument;
+  update dokument set status = 'utkast', innhold_sha256 = null, sendt_tid = null where id = p_dokument;
+  insert into logg (selskap_id, person_id, handling, detaljer) values (d.selskap_id, min_person_id(), 'signering_trukket', jsonb_build_object('dokument', p_dokument));
+end $$;
+create or replace function slett_utkast(p_dokument uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare d dokument;
+begin
+  select * into d from dokument where id = p_dokument for update;
+  if d.id is null or min_person_id() is null or not kan_redigere(d.selskap_id) or not kan_se_dokument(d) then raise exception 'Du har ikke myndighet til \xE5 slette dokumentet'; end if;
+  if d.status <> 'utkast' then raise exception 'Bare utkast kan slettes'; end if;
+  delete from dokument where id = p_dokument;
+  insert into logg (selskap_id, person_id, handling, detaljer) values (d.selskap_id, min_person_id(), 'utkast_slettet', jsonb_build_object('dokument', p_dokument, 'tittel', d.tittel));
+end $$;
+
+-- Funn 4: den som har mistet rollen eller fullmakten, kan ikke fjerne dokumenter fra arkivet.
+create or replace function slett_opplastet_dokument(p_dokument uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare d dokument;
+begin
+  select * into d from dokument where id = p_dokument;
+  if d.id is null or min_person_id() is null or not kan_se_dokument(d) then raise exception 'Dokumentet finnes ikke'; end if;
+  if d.kilde <> 'opplastet' then raise exception 'Bare opplastede dokumenter kan fjernes her'; end if;
+  if not (er_admin(d.selskap_id) or (d.opprettet_av = min_person_id() and kan_redigere(d.selskap_id))) then raise exception 'Du har ikke myndighet til \xE5 fjerne dokumentet'; end if;
+  insert into logg (selskap_id, person_id, handling, detaljer)
+  values (d.selskap_id, min_person_id(), 'opplastet_dokument_fjernet', jsonb_build_object('dokument', d.id, 'tittel', d.tittel, 'organ', d.organ, 'sha256', (select sha256 from dokument_fil where dokument_id = d.id)));
+  delete from dokument where id = d.id;
+end $$;
+
+-- Funn 7: n\xE5r forslaget f\xE5r nytt innhold, gjelder ikke bekreftelser som ble gitt for det gamle.
+create or replace function forslag_kontroll_nullstill() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_antall int;
+begin
+  if new.data is distinct from old.data then
+    new.kontrollert_av := null; new.kontrollert_tid := null;
+    if new.status not in ('bekreftet', 'sendt', 'levert') then
+      delete from bekreftelse where forslag_id = new.id;
+      get diagnostics v_antall = row_count;
+      if v_antall > 0 then
+        insert into logg (selskap_id, handling, detaljer) values (new.selskap_id, 'bekreftelser_falt_bort', jsonb_build_object('forslag', new.id, 'antall', v_antall));
+      end if;
+    end if;
+  end if;
+  return new;
+end $$;
+
+-- Funn 15: datoer som ikke finnes (31. februar), godtas ikke.
+create or replace function gyldig_fodselsnummer(p_fnr text, p_syntetisk boolean default false) returns boolean
+language plpgsql immutable as $$
+declare s int[]; d int; m int; k1 int; k2 int; v1 int[] := array[3,7,6,1,8,9,4,5,2]; v2 int[] := array[5,4,3,2,7,6,5,4,3,2]; i int; sum1 int := 0; sum2 int := 0;
+begin
+  if p_fnr is null or p_fnr !~ '^[0-9]{11}$' then return false; end if;
+  s := (select array_agg(c::int) from regexp_split_to_table(p_fnr, '') c);
+  d := s[1] * 10 + s[2]; m := s[3] * 10 + s[4];
+  if d > 40 then d := d - 40; end if;                       -- D-nummer
+  if m > 80 then if not p_syntetisk then return false; end if; m := m - 80; end if;   -- syntetisk testnummer
+  if d < 1 or d > 31 or m < 1 or m > 12 then return false; end if;
+  if d > (array[31, case when (s[5] * 10 + s[6]) % 4 = 0 then 29 else 28 end, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31])[m] then return false; end if;
+  for i in 1..9 loop sum1 := sum1 + s[i] * v1[i]; end loop;
+  k1 := (11 - sum1 % 11) % 11;
+  if k1 = 10 or k1 <> s[10] then return false; end if;
+  for i in 1..10 loop sum2 := sum2 + s[i] * v2[i]; end loop;
+  k2 := (11 - sum2 % 11) % 11;
+  return k2 <> 10 and k2 = s[11];
+end $$;
+
+-- Funn 1: f\xF8dselsnummeret lagres per aksjon\xE6r i hvert selskap, ikke p\xE5 personen som er felles for flere selskaper.
+-- Da kan ikke ett selskap bytte ut, l\xE5se eller f\xE5 brukt nummeret et annet selskap har lagt inn.
+-- Kolonnen person.fnr_kryptert brukes ikke lenger.
+create table privat.aksjonaer_fnr (
+  aksjonaer_id uuid primary key references public.aksjonaer(id) on delete cascade,
+  kryptert bytea not null,
+  lagt_inn_av uuid,
+  tid timestamptz not null default now());
+alter table privat.aksjonaer_fnr enable row level security;
+revoke all on privat.aksjonaer_fnr from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on privat.aksjonaer_fnr from anon; end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on privat.aksjonaer_fnr from authenticated; end if;
+end $$;
+update person set fnr_kryptert = null where fnr_kryptert is not null;
+
+create or replace function sett_aksjonaer_fodselsnummer(p_aksjonaer uuid, p_fnr text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare a aksjonaer; pe person; v_fnr text := regexp_replace(coalesce(p_fnr, ''), '[\\s.]', '', 'g'); v_syn boolean; v_dag int; v_mnd int;
+begin
+  select * into a from aksjonaer where id = p_aksjonaer;
+  if a.id is null or min_person_id() is null or not kan_redigere(a.selskap_id) then raise exception 'Du kan ikke endre denne aksjon\xE6ren'; end if;
+  if a.person_id is null then raise exception 'Aksjon\xE6ren er et selskap og har ikke f\xF8dselsnummer'; end if;
+  if not exists (select 1 from pg_extension where extname = 'pgcrypto') then raise exception 'Kryptert lagring er ikke tilgjengelig her. F\xF8dselsnummeret er ikke lagret.'; end if;
+  v_syn := coalesce((select verdi = 'ja' from privat.innstilling where navn = 'tillat_syntetisk_fnr'), false);
+  if not gyldig_fodselsnummer(v_fnr, v_syn) then raise exception 'F\xF8dselsnummeret er ikke gyldig. Kontroller sifrene.'; end if;
+  select * into pe from person where id = a.person_id;
+  -- Nummeret m\xE5 stemme med f\xF8dselsdatoen portalen har fra f\xF8r. Det fanger opp at nummeret legges p\xE5 feil person.
+  if pe.fodselsdato is not null then
+    v_dag := substr(v_fnr, 1, 2)::int; v_mnd := substr(v_fnr, 3, 2)::int;
+    if v_dag > 40 then v_dag := v_dag - 40; end if;
+    if v_mnd > 80 then v_mnd := v_mnd - 80; end if;
+    if v_dag <> extract(day from pe.fodselsdato) or v_mnd <> extract(month from pe.fodselsdato) or substr(v_fnr, 5, 2) <> to_char(pe.fodselsdato, 'YY') then
+      raise exception 'F\xF8dselsnummeret stemmer ikke med f\xF8dselsdatoen som er registrert p\xE5 personen';
+    end if;
+  end if;
+  insert into privat.aksjonaer_fnr (aksjonaer_id, kryptert, lagt_inn_av)
+  values (a.id, pgp_sym_encrypt(v_fnr, (select verdi from privat.nokkel where navn = 'fnr')), min_person_id())
+  on conflict (aksjonaer_id) do update set kryptert = excluded.kryptert, lagt_inn_av = excluded.lagt_inn_av, tid = now();
+  insert into logg (selskap_id, person_id, handling, detaljer) values (a.selskap_id, min_person_id(), 'fodselsnummer_lagret', jsonb_build_object('aksjonaer', a.id));
+  perform oppdater_apne_forslag(a.selskap_id);
+end $$;
+
+drop function fodselsnummer_for_innsending(uuid);
+-- Bare tjeneren kan lese nummeret, n\xE5r oppgaven skal sendes til Skatteetaten.
+create function fodselsnummer_for_innsending(p_aksjonaer uuid) returns text
+language plpgsql stable security definer set search_path = public, extensions as $$
+declare v bytea;
+begin
+  select kryptert into v from privat.aksjonaer_fnr where aksjonaer_id = p_aksjonaer;
+  if v is null or length(v) < 2 then return null; end if;
+  return pgp_sym_decrypt(v, (select verdi from privat.nokkel where navn = 'fnr'));
+end $$;
+revoke execute on function fodselsnummer_for_innsending(uuid) from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then revoke execute on function fodselsnummer_for_innsending(uuid) from anon; end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke execute on function fodselsnummer_for_innsending(uuid) from authenticated; end if;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then grant execute on function fodselsnummer_for_innsending(uuid) to service_role; end if;
+end $$;
+
+-- Forslaget ser etter nummeret p\xE5 aksjon\xE6ren i dette selskapet.
+create or replace function lag_aksjonaeroppgave(p_selskap uuid, p_aar int) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  s selskap;
+  v_start date := make_date(p_aar, 1, 1);
+  v_slutt date := make_date(p_aar, 12, 31);
+  v_mangler jsonb := '[]';
+  v_bekreft jsonb := '[]';
+  v_kontroller jsonb := '[]';
+  v_aksjonaerer jsonb;
+  v_hendelser jsonb;
+  v_avvik jsonb;
+  v_sum_slutt bigint;
+  v_utbytte numeric;
+  v_uten_id int;
+  v_id uuid;
+  v_status forslag_status;
+  h record;
+begin
+  perform krev_redigering(p_selskap);
+  select * into s from selskap where id = p_selskap;
+  if s.id is null then raise exception 'Fant ikke selskapet'; end if;
+  select id, status into v_id, v_status from forslag
+    where selskap_id = p_selskap and type = 'aksjonaerregisteroppgave' and periode = p_aar::text;
+  if v_status in ('bekreftet', 'sendt', 'levert') then
+    raise exception 'Oppgaven for % er allerede bekreftet og kan ikke lages p\xE5 nytt', p_aar;
+  end if;
+
+  v_avvik := aksjeeierbok_kontroll(p_selskap);
+  select coalesce(sum(til_nr - fra_nr + 1), 0) into v_sum_slutt from aksjepost
+    where selskap_id = p_selskap and coalesce(gjelder_fra, ervervet) <= v_slutt and (avhendet is null or avhendet > v_slutt);
+
+  -- Kontroll 1: antall aksjer mot Foretaksregisteret
+  if v_avvik @> '[{"kode":"tom"}]' then
+    v_mangler := v_mangler || jsonb_build_object('kode', 'aksjeeierbok', 'tekst', 'Aksjeeierboken er ikke opprettet');
+  end if;
+  v_kontroller := v_kontroller || jsonb_build_object('tittel', 'Antall aksjer stemmer med Foretaksregisteret',
+    'ok', v_avvik = '[]' and s.antall_aksjer is not null,
+    'detalj', case when v_avvik <> '[]' then v_avvik->0->>'tekst'
+                   when s.antall_aksjer is null then 'Antall aksjer er ikke hentet fra registeret'
+                   else format('%s aksjer', v_sum_slutt) end);
+  if v_avvik <> '[]' and not v_avvik @> '[{"kode":"tom"}]' then
+    v_mangler := v_mangler || jsonb_build_object('kode', 'antall_aksjer', 'tekst', v_avvik->0->>'tekst');
+  end if;
+
+  -- Aksjon\xE6rer ved \xE5rets start og slutt
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'aksjonaer_id', a.id, 'navn', a.navn,
+      'type', case when a.eier_orgnr is not null then 'selskap' else 'person' end,
+      'orgnr', a.eier_orgnr,
+      'fodselsdato', pe.fodselsdato,
+      'har_fodselsnummer', exists (select 1 from privat.aksjonaer_fnr n where n.aksjonaer_id = a.id),
+      'adresse', a.adresse, 'postnr', a.postnr, 'poststed', a.poststed,
+      'antall_start', coalesce(st.antall, 0), 'antall_slutt', coalesce(sl.antall, 0),
+      'aksjenummer_slutt', sl.aksjenummer,
+      'utbytte', null) order by a.navn), '[]')
+    into v_aksjonaerer
+  from aksjonaer a
+  left join person pe on pe.id = a.person_id
+  left join aksjeeierbok_per(p_selskap, v_start - 1) st on st.aksjonaer_id = a.id
+  left join aksjeeierbok_per(p_selskap, v_slutt) sl on sl.aksjonaer_id = a.id
+  where a.selskap_id = p_selskap and (st.antall is not null or sl.antall is not null
+     or exists (select 1 from aksjepost p where p.aksjonaer_id = a.id and p.ervervet between v_start and v_slutt));
+
+  -- Kontroll 2: identitet. F\xF8dselsdato er ikke nok, oppgaven krever f\xF8dselsnummer.
+  select count(*) into v_uten_id from jsonb_array_elements(v_aksjonaerer) x
+    where x->>'type' = 'person' and not (x->>'har_fodselsnummer')::boolean;
+  v_kontroller := v_kontroller || jsonb_build_object('tittel', 'Alle aksjon\xE6rer har f\xF8dselsnummer eller org.nr.',
+    'ok', v_uten_id = 0 and jsonb_array_length(v_aksjonaerer) > 0,
+    'detalj', case when v_uten_id = 0 then 'I orden' else format('%s mangler f\xF8dselsnummer', v_uten_id) end);
+  v_mangler := v_mangler || coalesce((select jsonb_agg(jsonb_build_object('kode', 'fodselsnummer', 'aksjonaer_id', x->>'aksjonaer_id',
+      'tekst', format('F\xF8dselsnummer for %s', x->>'navn')))
+    from jsonb_array_elements(v_aksjonaerer) x
+    where x->>'type' = 'person' and not (x->>'har_fodselsnummer')::boolean), '[]');
+  v_mangler := v_mangler || coalesce((select jsonb_agg(jsonb_build_object('kode', 'adresse', 'aksjonaer_id', x->>'aksjonaer_id',
+      'tekst', format('Postadresse for %s', x->>'navn')))
+    from jsonb_array_elements(v_aksjonaerer) x
+    where x->>'postnr' is null), '[]');
+
+  -- Hendelser i \xE5ret
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'type', type, 'dato', dato, 'data', data) order by dato, opprettet), '[]')
+    into v_hendelser from hendelse where selskap_id = p_selskap and dato between v_start and v_slutt;
+  for h in select * from hendelse where selskap_id = p_selskap and dato between v_start and v_slutt loop
+    if h.type = 'overdragelse' and h.data->>'vederlag' is null and coalesce(h.data->>'type', 'salg') = 'salg' then
+      v_mangler := v_mangler || jsonb_build_object('kode', 'vederlag', 'hendelse_id', h.id,
+        'tekst', format('Vederlag for overdragelsen %s (aksje %s\u2013%s)', to_char(h.dato, 'DD.MM.YYYY'), h.data->>'fra_nr', h.data->>'til_nr'));
+    end if;
+    if h.type = 'kapitalforhoyelse' and h.data->>'tegningskurs' is null then
+      v_mangler := v_mangler || jsonb_build_object('kode', 'tegningskurs', 'hendelse_id', h.id,
+        'tekst', format('Tegningskurs for kapitalforh\xF8yelsen %s', to_char(h.dato, 'DD.MM.YYYY')));
+    end if;
+    if h.type = 'stiftelse' and h.data->>'overkurs_per_aksje' is null then
+      v_mangler := v_mangler || jsonb_build_object('kode', 'innbetalt', 'hendelse_id', h.id,
+        'tekst', 'Innbetalt bel\xF8p per aksje ved stiftelsen (p\xE5lydende og eventuell overkurs)');
+    end if;
+  end loop;
+
+  -- Kontroll 3: overdragelser. Portalen kan ikke vite om noe er skjedd utenfor boken, s\xE5 kunden bekrefter.
+  v_kontroller := v_kontroller || jsonb_build_object('tittel', 'Alle overdragelser i \xE5ret er f\xF8rt',
+    'ok', null,
+    'detalj', format('%s f\xF8rt i %s. M\xE5 bekreftes av kunden.',
+      (select count(*) from hendelse where selskap_id = p_selskap and type = 'overdragelse' and dato between v_start and v_slutt), p_aar));
+  v_bekreft := v_bekreft || jsonb_build_object('kode', 'hendelser_komplett',
+    'tekst', case when jsonb_array_length(v_hendelser) = 0
+      then format('Det har ikke v\xE6rt overdragelser, kapitalendringer eller andre aksjehendelser i %s', p_aar)
+      else format('Hendelsene som er f\xF8rt er alle aksjehendelsene i %s', p_aar) end);
+
+  -- Utbytte
+  select sum((data->>'belop_per_aksje')::numeric) into v_utbytte from hendelse
+    where selskap_id = p_selskap and type = 'utbytte' and dato between v_start and v_slutt;
+  if v_utbytte is null then
+    v_bekreft := v_bekreft || jsonb_build_object('kode', 'utbytte', 'tekst', format('Det er ikke utdelt utbytte i %s', p_aar));
+  end if;
+
+  if s.aksjekapital is null or s.palydende is null then
+    v_mangler := v_mangler || jsonb_build_object('kode', 'kapital', 'tekst', 'Aksjekapital og p\xE5lydende er ikke hentet fra registeret');
+  end if;
+
+  insert into forslag (selskap_id, type, periode, status, frist, data)
+  values (p_selskap, 'aksjonaerregisteroppgave', p_aar::text,
+    case when v_mangler = '[]' then 'klar_til_kontroll' else 'mangler_opplysninger' end::forslag_status,
+    make_date(p_aar + 1, 1, 31),
+    jsonb_build_object(
+      'aar', p_aar,
+      'selskap', jsonb_build_object('orgnr', s.orgnr, 'navn', s.navn, 'aksjekapital', s.aksjekapital,
+        'antall_aksjer_register', s.antall_aksjer, 'antall_aksjer_bok', v_sum_slutt, 'palydende', s.palydende),
+      'utbytte_per_aksje', v_utbytte,
+      'aksjonaerer', v_aksjonaerer,
+      'hendelser', v_hendelser,
+      'kontroller', v_kontroller,
+      'mangler', v_mangler,
+      'bekreft', v_bekreft))
+  on conflict (selskap_id, type, periode) where periode is not null
+    do update set status = excluded.status, frist = excluded.frist, data = excluded.data
+  returning id into v_id;
+  return v_id;
+end $$;
+`;
 
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
@@ -2829,7 +3137,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
