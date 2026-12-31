@@ -38,7 +38,7 @@ p { margin: 0; }
 .seksjonstopp { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 20px; }
 .seksjonstopp h2 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
 .kort { background: #FFFFFF; border-radius: 6px; overflow: hidden; }
-.kort.rull { overflow-x: auto; }
+.kort.rull { overflow-x: auto; position: relative; }
 .kort.tomt { padding: 24px; display: flex; flex-direction: column; gap: 12px; max-width: 46em; }
 .forslagrad { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 22px 24px; border-bottom: 1px solid #E4E4DF; }
 .forslagrad:last-child { border-bottom: 0; }
@@ -173,3 +173,16 @@ a.filterknapp { display: inline-flex; align-items: center; text-decoration: none
 .felt input[type="file"] { padding: 10px 12px; height: auto; }
 .filkort { padding: 24px; max-width: 760px; display: grid; gap: 8px; }
 .filkort p { margin: 0; }
+
+/* Invitasjoner */
+.invrad { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.invrad label { flex: 1 1 200px; }
+.invrad input { font: inherit; min-height: 46px; padding: 0 12px; border: 1px solid #8A8D93; border-radius: 4px; background: #FFFFFF; color: #0E1B2C; width: 100%; }
+.invrad { margin-top: 6px; }
+.invny { border-left: 4px solid var(--gronn, #1E7B55); }
+.invknapper { display: flex; gap: 8px; flex-wrap: wrap; }
+.invny { padding: 16px 20px; margin: 12px 0; }
+.invny h3 { margin-top: 0; }
+.invny input { width: 100%; }
+details.kort { padding: 12px 20px; margin: 12px 0; }
+details.kort > summary { cursor: pointer; font-weight: 600; }

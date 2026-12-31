@@ -17,6 +17,10 @@ var RPC = {
   selskap_tilganger: { sql: "select selskap_tilganger($1::uuid) as v", verdi: true, args: ["selskap"] },
   registrerte_byra: { sql: "select * from registrerte_byra()" },
   gi_fullmakt: { sql: "select gi_fullmakt($1::uuid, $2, $3::forslag_type[], $4::boolean, $5::date) as v", verdi: true, args: ["selskap", "orgnr", "omfang", "bare_forberede", "gyldig_til"] },
+  selskap_invitasjoner: { sql: "select selskap_invitasjoner($1::uuid) as v", verdi: true, args: ["selskap"] },
+  inviter: { sql: "select inviter($1::uuid, $2::uuid, $3, $4, $5) as v", verdi: true, args: ["selskap", "person", "navn", "epost", "mobil"] },
+  trekk_invitasjon: { sql: "select trekk_invitasjon($1::uuid) as v", verdi: true, args: ["invitasjon"] },
+  godta_invitasjon: { sql: "select godta_invitasjon($1) as v", verdi: true, args: ["kode"] },
   trekk_fullmakt: { sql: "select trekk_fullmakt($1::uuid) as v", verdi: true, args: ["fullmakt"] },
   selskap_dokumenter: { sql: "select selskap_dokumenter($1::uuid) as v", verdi: true, args: ["selskap"] },
   dokument_detalj: { sql: "select dokument_detalj($1::uuid) as v", verdi: true, args: ["dokument"] },
@@ -626,12 +630,13 @@ var settLive = (pa) => {
   LIVE = Boolean(pa);
 };
 var testbanner = () => LIVE ? `<div class="testbanner" role="note"><strong>Forh\xE5ndsversjon.</strong> Innlogging med BankIDs testmilj\xF8. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</div>` : `<div class="testbanner" role="note"><strong>Testversjon.</strong> Oppdiktede selskaper og personer, unntatt registerdata for Noraq AS. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</div>`;
-function loggInn(personer, { bankid: bankid2 = false, feil = null, ukjent = null } = {}) {
+function loggInn(personer, { bankid: bankid2 = false, feil = null, ukjent = null, invitasjon = false } = {}) {
   return `${testbanner()}<div class="login">
 <div class="login-venstre"><a class="merke" href="#/">${LOGO}<span>styrbord</span></a>
 <p class="login-slagord">Du logger inn som deg. Selskapene dine f\xF8lger med.</p></div>
 <main class="login-hoyre"><div class="login-boks">
 <h1>Logg inn</h1>
+${invitasjon ? `<div class="varsel-info" role="status"><p><strong>Du er invitert til et selskap i Styrbord.</strong></p><p>Logg inn for \xE5 bekrefte at det er deg. Invitasjonen tas i bruk n\xE5r du er inne.</p></div>` : ""}
 ${LIVE ? `<p class="dempet">Du logger inn med BankID. Selskapene der du har en rolle i Br\xF8nn\xF8ysundregistrene, f\xF8lger med.</p>` : `<p class="dempet">I den ferdige portalen logger du inn med BankID. I testversjonen velger du en testperson, og ser n\xF8yaktig det den personen har rett til \xE5 se.</p>`}
 ${feil ? `<p class="varsel-feil" role="alert">BankID-innloggingen ble ikke fullf\xF8rt: ${e(feil)}</p>` : ""}
 ${ukjent ? `<div class="varsel-info" role="status"><p><strong>Du er logget inn med test-BankID som ${e(ukjent.navn ?? "ukjent navn")}.</strong></p><p>Ingen av testselskapene har en person med dette navnet og denne f\xF8dselsdatoen, s\xE5 det er ingenting \xE5 vise. Velg en testperson under for \xE5 se portalen.</p></div>` : ""}
@@ -655,13 +660,13 @@ var MENY = [
   ["Revisor", "revisor"],
   ["Personer og tilgang", "personer"]
 ];
-var mitt = (o) => ({ id: o.id, navn: o.navn, fullmakt: o.fullmakt, niva: o.niva, aksjonaer: o.aksjonaer, bare_aksjonaer: o.bare_aksjonaer, roller: o.roller.filter((r) => r.meg).map((r) => r.type) });
+var mitt = (o) => ({ kan_invitere: o.kan_invitere, id: o.id, navn: o.navn, fullmakt: o.fullmakt, niva: o.niva, aksjonaer: o.aksjonaer, bare_aksjonaer: o.bare_aksjonaer, roller: o.roller.filter((r) => r.meg).map((r) => r.type) });
 function toppMeny(meg2, s, aktiv = "Oversikt") {
   return `<div class="topp"><div class="topp-inn bred"><div class="topp-venstre"><a class="merke" href="#/selskaper">${LOGO}<span>styrbord</span></a>
 <a class="bytt" href="#/selskaper" aria-label="Bytt selskap"><span class="bytt-tekst"><span class="bytt-navn">${e(s.navn)}</span><span class="bytt-rolle">${e(minRolle(s))}</span></span>
 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="#C4CFDC" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6l3-3 3 3M5 10l3 3 3-3"></path></svg></a></div>
 <div class="topp-bruker"><span class="topp-navn">${e(meg2.navn)}</span><button type="button" class="lenkeknapp lys" data-loggut>Logg ut</button></div></div></div>
-<div class="meny"><nav aria-label="Hovedmeny">${(s.bare_aksjonaer ? MENY.filter(([, sti]) => sti === "arkiv") : MENY).map(([navn, sti]) => `<a href="#/selskap/${e(s.id)}${sti ? "/" + sti : ""}"${navn === aktiv ? ' aria-current="page"' : ""}>${e(navn)}</a>`).join("")}</nav></div>`;
+<div class="meny"><nav aria-label="Hovedmeny">${(s.bare_aksjonaer ? MENY.filter(([, sti]) => sti === "arkiv" || sti === "personer") : MENY).map(([navn, sti]) => `<a href="#/selskap/${e(s.id)}${sti ? "/" + sti : ""}"${navn === aktiv ? ' aria-current="page"' : ""}>${e(navn)}</a>`).join("")}</nav></div>`;
 }
 function forslagTekst(f) {
   const hva = `${OPPGAVE[f.type] ?? f.type}${f.periode ? " for " + f.periode : ""}`;
@@ -916,13 +921,66 @@ ${o.niva === "administrator" ? `<div><button type="button" class="knapp ${ar.for
 <p class="dempet"><strong>Testversjon:</strong> ingenting sendes, og ingen varsler g\xE5r ut.</p></section>` : ""}
 </main>`;
 }
+var GRUNNLAG2 = { aksjonaer: "Aksjon\xE6r", annet: "Invitert" };
+var INVSTATUS = { venter: ["Venter p\xE5 innlogging", "venter"], godtatt: ["Godtatt", "ok"], trukket: ["Trukket", "noytral"], utlopt: ["Utl\xF8pt", "noytral"] };
+function kontaktFraSkjema(f) {
+  const k = String(f.kontakt ?? "").trim();
+  return { person: f.person || null, navn: f.navn || null, epost: k.includes("@") ? k : null, mobil: k && !k.includes("@") ? k : null };
+}
+function invitasjonstekst(ny, lenke) {
+  const emne = `Invitasjon til ${ny.selskap} i Styrbord`;
+  const tekst2 = `Hei ${ny.navn.split(" ")[0]},
+
+${ny.fra} inviterer deg til ${ny.selskap} i Styrbord, portalen der styret og eierne har protokoller, aksjeeierbok og frister samlet.
+
+\xC5pne lenken og logg inn med BankID for \xE5 bekrefte at det er deg:
+${lenke}
+
+Lenken er personlig og gjelder til ${dato(ny.utloper)}. Ikke send den videre.`;
+  return {
+    emne,
+    tekst: tekst2,
+    epost: ny.epost ? `mailto:${encodeURIComponent(ny.epost)}?subject=${encodeURIComponent(emne)}&body=${encodeURIComponent(tekst2)}` : null,
+    sms: ny.mobil ? `sms:${String(ny.mobil).replace(/[^+0-9]/g, "")}?&body=${encodeURIComponent(`${ny.fra} inviterer deg til ${ny.selskap} i Styrbord. Logg inn med BankID for \xE5 bekrefte: ${lenke}`)}` : null
+  };
+}
+function invitasjoner({ o, inv, ny, invFeil, lenke }) {
+  if (!inv?.kan_invitere) return "";
+  const t = ny ? invitasjonstekst(ny, lenke) : null;
+  const felt = (person2) => `<form class="invrad" data-skjema="inviter">${person2 ? `<input type="hidden" name="person" value="${e(person2)}">` : ""}<label><span class="skjult">E-post eller mobilnummer</span><input name="kontakt" required autocomplete="off" placeholder="E-post eller mobilnummer"></label><button class="knapp sekundar" type="submit">Lag invitasjon</button></form>`;
+  const apne = inv.invitasjoner.filter((i) => i.status === "venter" || i.status === "godtatt");
+  return `<section><h2>Inviter til selskapet</h2>
+<p class="dempet">Alle i styret og alle eiere kan invitere. Den du inviterer, logger inn med BankID og bekrefter selv hvem den er. Invitasjonen gir ingen myndighet: rettighetene f\xF8lger rollen i Br\xF8nn\xF8ysundregistrene og aksjeeierboken.</p>
+${invFeil ? `<p class="alvor" role="alert">${e(invFeil)}</p>` : ""}
+${ny ? `<div class="kort invny" role="status"><h3>Invitasjonen til ${e(ny.navn)} er klar</h3>
+<p>Styrbord sender ikke e-post eller SMS selv enn\xE5. Send lenken fra din egen e-post eller telefon. Den vises bare n\xE5.</p>
+<p class="invknapper">${t.epost ? `<a class="knapp primar" href="${e(t.epost)}">\xC5pne e-post til ${e(ny.epost)}</a>` : ""}${t.sms ? `<a class="knapp primar" href="${e(t.sms)}">\xC5pne SMS til ${e(ny.mobil)}</a>` : ""}</p>
+<label class="felt"><span>Personlig lenke, gjelder til ${e(dato(ny.utloper))}</span><input readonly value="${e(lenke)}" onfocus="this.select()"></label></div>` : ""}
+${inv.forslag.length ? `<div class="kort rull"><table class="t" style="min-width: 760px">
+<thead><tr><th scope="col" style="width: 26%">Forslag</th><th scope="col" style="width: 22%">Grunnlag</th><th scope="col" style="width: 52%">Invitasjon</th></tr></thead>
+<tbody>${inv.forslag.map((f) => `<tr><th scope="row">${e(f.navn)}</th><td>${e(f.grunnlag.map((g) => GRUNNLAG2[g] ?? ROLLE[g] ?? g).join(", "))}</td><td>${f.innlogget ? chip("Har logget inn", "ok") : `${f.invitert ? `<div>${chip("Invitert, venter p\xE5 innlogging", "venter")}</div>` : ""}${felt(f.person_id)}`}</td></tr>`).join("")}</tbody></table></div>` : `<div class="kort tomt"><p>Alle med rolle eller aksjer i selskapet har logget inn.</p></div>`}
+${inv.selskapseiere.length ? `<p class="dempet fot">Aksjer eid av selskaper: ${inv.selskapseiere.map((s) => `${e(s.navn)}${s.i_portalen ? "" : " (ikke i Styrbord enn\xE5)"}`).join(", ")}. Styreleder og daglig leder der f\xE5r selskapet opp n\xE5r de logger inn og holdingselskapet er lagt til.</p>` : ""}
+${inv.kan_invitere_andre ? `<details class="kort"><summary>Inviter en annen person med lesetilgang</summary><form class="skjema" data-skjema="inviter" style="max-width: 520px"><p class="dempet">For eksempel en r\xE5dgiver. Personen ser det samme som en aksjon\xE6r, og kan ikke endre eller sende inn noe.</p><label class="felt"><span>Fullt navn, slik det st\xE5r i BankID</span><input name="navn" required autocomplete="off"></label><label class="felt"><span>E-post eller mobilnummer</span><input name="kontakt" required autocomplete="off"></label><button class="knapp sekundar" type="submit">Lag invitasjon</button></form></details>` : ""}
+${apne.length ? `<h3>Invitasjoner</h3><div class="kort rull"><table class="t" style="min-width: 760px">
+<thead><tr><th scope="col" style="width: 26%">Navn</th><th scope="col" style="width: 24%">Sendes til</th><th scope="col" style="width: 20%">Invitert av</th><th scope="col" style="width: 20%">Status</th><th scope="col" style="width: 10%"><span class="skjult">Handling</span></th></tr></thead>
+<tbody>${apne.map((i) => `<tr><th scope="row">${e(i.navn)}</th><td>${e([i.epost, i.mobil].filter(Boolean).join(", ") || i.kanal)}</td><td>${e(i.invitert_av ?? "")}<div class="dempet">${e(dato(i.opprettet))}</div></td><td>${chip(...INVSTATUS[i.status])}${i.status === "venter" ? `<div class="dempet">Til ${e(dato(i.utloper))}</div>` : ""}</td><td>${i.kan_trekke ? `<button type="button" class="lenkeknapp" data-trekk-invitasjon="${e(i.id)}">Trekk</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}
+</section>`;
+}
+function invitasjonFeil(meg2, feil) {
+  return `${testbanner()}${enkelTopp(meg2 ?? { navn: "" })}<main class="innhold smal"><section><h1>Invitasjonen kunne ikke brukes</h1>
+<div class="kort"><p>${e(feil)}</p><p class="dempet">Be den som inviterte deg, om \xE5 lage en ny invitasjon. Navnet m\xE5 v\xE6re det samme som i BankID.</p><p><a href="#/selskaper">Til mine selskaper</a></p></div></section></main>`;
+}
 var NIVA = { administrator: "Styrer selskapet i portalen og kan bekrefte", signerer: "Kan lese og signere", leser: "Kan lese" };
-function personerOgTilgang({ meg: meg2, o, t, byraer = [], feil = null }) {
+function personerOgTilgang({ meg: meg2, o, t, byraer = [], feil = null, inv = null, ny = null, invFeil = null, melding = null, lenke = "" }) {
+  if (o.bare_aksjonaer) return `${testbanner()}${toppMeny(meg2, mitt(o), "Personer og tilgang")}<main class="innhold">
+<div class="tittelrad"><div><h1>Personer og tilgang</h1><p class="dempet">${e(o.navn)}. Du ser selskapet som eier.</p></div></div>
+${melding ? `<p class="varsel-info" role="status">${e(melding)}</p>` : ""}${invitasjoner({ o, inv, ny, invFeil, lenke })}</main>`;
   const aktive = t.fullmakter.filter((f) => f.aktiv);
   const tidligere = t.fullmakter.filter((f) => !f.aktiv);
   const oppg = (f) => f.omfang.map((x) => OPPGAVE[x] ?? FRISTNAVN[x] ?? x).join(", ");
   return `${testbanner()}${toppMeny(meg2, mitt(o), "Personer og tilgang")}<main class="innhold">
 <div class="tittelrad"><div><h1>Personer og tilgang</h1><p class="dempet">${e(o.navn)}. Rollene hentes fra Br\xF8nn\xF8ysundregistrene og kan ikke endres her.</p></div></div>
+${melding ? `<p class="varsel-info" role="status">${e(melding)}</p>` : ""}${invitasjoner({ o, inv, ny, invFeil, lenke })}
 <section><h2>Roller i selskapet</h2>
 <div class="kort rull"><table class="t" style="min-width: 680px">
 <thead><tr><th scope="col" style="width: 32%">Navn</th><th scope="col" style="width: 24%">Rolle</th><th scope="col" style="width: 44%">Rettigheter i portalen</th></tr></thead>
@@ -2990,6 +3048,241 @@ begin
 end $$;
 `;
 
+// supabase/migrations/0019_invitasjon.sql
+var invitasjon_default = `-- Styrbord: invitasjoner, og eierskap gjennom flere ledd.
+-- Alle som sitter i styret, er daglig leder eller eier aksjer direkte eller indirekte, f\xE5r selskapet opp og kan invitere andre.
+-- Den som inviteres, m\xE5 logge inn med BankID. Invitasjonen gir ingen myndighet i seg selv: rettighetene f\xF8lger fortsatt
+-- av rollen i Br\xF8nn\xF8ysundregistrene og av aksjeeierboken.
+
+-- ---------- Eierskap gjennom flere ledd ----------
+-- Aksjon\xE6r: st\xE5r selv i aksjeeierboken, eller eier aksjer i (eller er styreleder eller daglig leder i) et selskap som gj\xF8r det,
+-- ogs\xE5 gjennom flere holdingselskaper. H\xF8yst seks ledd, og krysseie g\xE5r ikke i ring.
+create or replace function er_aksjonaer(p_selskap uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  with recursive eier(orgnr, person_id, dybde) as (
+    select a.eier_orgnr, a.person_id, 1 from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null
+     where a.selskap_id = p_selskap
+    union
+    select a.eier_orgnr, a.person_id, e.dybde + 1
+      from eier e join selskap h on h.orgnr = e.orgnr
+      join aksjonaer a on a.selskap_id = h.id join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null
+     where e.orgnr is not null and e.dybde < 6)
+  select min_person_id() is not null and exists (
+    select 1 from eier e
+     where e.person_id = min_person_id()
+        or exists (select 1 from selskap h join rolle r on r.selskap_id = h.id
+                    where h.orgnr = e.orgnr and r.person_id = min_person_id() and r.gyldig_til is null
+                      and r.type in ('styreleder', 'daglig_leder')))
+$$;
+
+-- Hvem som kan invitere: styret, daglig leder og eiere (direkte eller indirekte).
+create function kan_invitere(p_selskap uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select min_person_id() is not null and (i_styret(p_selskap) or er_aksjonaer(p_selskap))
+$$;
+
+-- ---------- Invitasjoner ----------
+create table invitasjon (
+  id uuid primary key default gen_random_uuid(),
+  selskap_id uuid not null references selskap on delete cascade,
+  person_id uuid references person,          -- personen i registeret eller aksjeeierboken, n\xE5r invitasjonen gjelder en av dem
+  navn text not null,
+  grunnlag text not null check (grunnlag in ('rolle', 'aksjonaer', 'annet')),
+  epost text,
+  mobil text,
+  kode_sha256 text not null unique,          -- selve koden lagres aldri
+  invitert_av uuid not null references person,
+  opprettet timestamptz not null default now(),
+  utloper timestamptz not null,
+  brukt_tid timestamptz,
+  brukt_av uuid references person,
+  trukket_tid timestamptz,
+  check (epost is not null or mobil is not null)
+);
+create index on invitasjon (selskap_id);
+-- Radniv\xE5sikkerhet uten regler: tabellen n\xE5s bare gjennom funksjonene under.
+alter table invitasjon enable row level security;
+revoke all on invitasjon from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on invitasjon from anon; end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on invitasjon from authenticated; end if;
+end $$;
+
+-- Testinnlogginger som f\xE5r bruke invitasjoner. Tom liste: ingen. Gjelder bare n\xE5r innloggingen ikke er fra produksjon.
+insert into privat.innstilling (navn, verdi) values ('tillatte_test_id', '') on conflict do nothing;
+
+-- Personene det er naturlig \xE5 invitere: de som har rolle i selskapet, og de som st\xE5r i aksjeeierboken.
+create function invitasjonsforslag(p_selskap uuid)
+returns table (person_id uuid, navn text, grunnlag text[], innlogget boolean)
+language sql stable security definer set search_path = public as $$
+  select x.person_id, min(pe.navn), array_agg(distinct x.grunnlag order by x.grunnlag), bool_or(pe.auth_user_id is not null)
+  from (
+    select r.person_id, r.type::text as grunnlag from rolle r
+     where r.selskap_id = p_selskap and r.gyldig_til is null and r.person_id is not null
+    union
+    select a.person_id, 'aksjonaer' from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null
+     where a.selskap_id = p_selskap and a.person_id is not null) x
+  join person pe on pe.id = x.person_id
+  where kan_invitere(p_selskap) and x.person_id is distinct from min_person_id()
+  group by x.person_id
+$$;
+
+-- Alt siden \xABPersoner og tilgang\xBB trenger om invitasjoner.
+-- E-post og mobilnummer vises bare til den som la dem inn, og til styreleder og daglig leder.
+create function selskap_invitasjoner(p_selskap uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not kan_invitere(p_selskap) then jsonb_build_object('kan_invitere', false) else jsonb_build_object(
+    'kan_invitere', true,
+    'kan_invitere_andre', er_admin(p_selskap),
+    'forslag', coalesce((select jsonb_agg(jsonb_build_object('person_id', f.person_id, 'navn', f.navn, 'grunnlag', f.grunnlag, 'innlogget', f.innlogget,
+        'invitert', exists (select 1 from invitasjon i where i.selskap_id = p_selskap and i.person_id = f.person_id
+                            and i.brukt_tid is null and i.trukket_tid is null and i.utloper > now())) order by f.innlogget, f.navn)
+      from invitasjonsforslag(p_selskap) f), '[]'),
+    'selskapseiere', coalesce((select jsonb_agg(jsonb_build_object('navn', a.navn, 'orgnr', a.eier_orgnr,
+        'i_portalen', exists (select 1 from selskap h where h.orgnr = a.eier_orgnr)) order by a.navn)
+      from aksjonaer a where a.selskap_id = p_selskap and a.eier_orgnr is not null
+        and exists (select 1 from aksjepost p where p.aksjonaer_id = a.id and p.avhendet is null)), '[]'),
+    'invitasjoner', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, 'navn', i.navn, 'grunnlag', i.grunnlag,
+        'epost', case when i.invitert_av = min_person_id() or er_admin(p_selskap) then i.epost end,
+        'mobil', case when i.invitert_av = min_person_id() or er_admin(p_selskap) then i.mobil end,
+        'kanal', case when i.epost is not null and i.mobil is not null then 'e-post og mobil' when i.epost is not null then 'e-post' else 'mobil' end,
+        'invitert_av', (select navn from person where id = i.invitert_av), 'opprettet', i.opprettet, 'utloper', i.utloper,
+        'kan_trekke', i.brukt_tid is null and i.trukket_tid is null and (i.invitert_av = min_person_id() or er_admin(p_selskap)),
+        'status', case when i.brukt_tid is not null then 'godtatt' when i.trukket_tid is not null then 'trukket'
+                       when i.utloper <= now() then 'utlopt' else 'venter' end) order by i.opprettet desc)
+      from invitasjon i where i.selskap_id = p_selskap), '[]')) end
+$$;
+
+-- Lager en invitasjon og gir koden tilbake \xE9n gang. Koden lagres bare som fingeravtrykk.
+-- p_person: en av personene i forslaget. Uten p_person inviteres en annen person med lesetilgang, og det kan bare styreleder og daglig leder.
+create function inviter(p_selskap uuid, p_person uuid, p_navn text, p_epost text, p_mobil text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_navn text; v_grunnlag text; v_id uuid; v_kode text;
+  v_epost text := nullif(lower(btrim(coalesce(p_epost, ''))), '');
+  v_mobil text := nullif(regexp_replace(coalesce(p_mobil, ''), '[\\s()-]', '', 'g'), '');
+  f record;
+begin
+  if min_person_id() is null or not kan_invitere(p_selskap) then raise exception 'Du kan ikke invitere til dette selskapet'; end if;
+  if v_epost is null and v_mobil is null then raise exception 'Legg inn e-postadresse eller mobilnummer'; end if;
+  if v_epost is not null and (v_epost !~ '^[^@\\s<>"'',;]+@[^@\\s<>"'',;]+\\.[a-z0-9-]{2,}$' or length(v_epost) > 200) then raise exception 'E-postadressen er ikke gyldig'; end if;
+  if v_mobil is not null and v_mobil !~ '^\\+?[0-9]{8,15}$' then raise exception 'Mobilnummeret er ikke gyldig'; end if;
+  if p_person is not null then
+    select * into f from invitasjonsforslag(p_selskap) x where x.person_id = p_person;
+    if f.person_id is null then raise exception 'Personen har ikke rolle i selskapet og st\xE5r ikke i aksjeeierboken'; end if;
+    if f.innlogget then raise exception '% har allerede logget inn og trenger ingen invitasjon', f.navn; end if;
+    v_navn := f.navn;
+    v_grunnlag := case when f.grunnlag = array['aksjonaer'] then 'aksjonaer' else 'rolle' end;
+  else
+    if not er_admin(p_selskap) then raise exception 'Bare styreleder og daglig leder kan invitere personer uten rolle eller aksjer i selskapet'; end if;
+    v_navn := nullif(btrim(regexp_replace(coalesce(p_navn, ''), '\\s+', ' ', 'g')), '');
+    if v_navn is null or length(v_navn) > 120 or v_navn ~ '[<>]' then raise exception 'Skriv fullt navn p\xE5 den som inviteres'; end if;
+    v_grunnlag := 'annet';
+  end if;
+  if (select count(*) from invitasjon where selskap_id = p_selskap and brukt_tid is null and trukket_tid is null and utloper > now()) >= 50 then
+    raise exception 'Selskapet har for mange \xE5pne invitasjoner. Trekk noen f\xF8r du lager flere.';
+  end if;
+  -- En ny invitasjon til samme person erstatter den gamle.
+  update invitasjon set trukket_tid = now()
+   where selskap_id = p_selskap and brukt_tid is null and trukket_tid is null
+     and ((p_person is not null and person_id = p_person) or (p_person is null and person_id is null and lower(navn) = lower(v_navn)));
+  v_kode := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  insert into invitasjon (selskap_id, person_id, navn, grunnlag, epost, mobil, kode_sha256, invitert_av, utloper)
+  values (p_selskap, p_person, v_navn, v_grunnlag, v_epost, v_mobil, encode(sha256(convert_to(v_kode, 'UTF8')), 'hex'), min_person_id(), now() + interval '14 days')
+  returning id into v_id;
+  insert into logg (selskap_id, person_id, handling, detaljer)
+  values (p_selskap, min_person_id(), 'invitasjon_laget', jsonb_build_object('invitasjon', v_id, 'grunnlag', v_grunnlag,
+          'kanal', case when v_epost is not null and v_mobil is not null then 'e-post og mobil' when v_epost is not null then 'e-post' else 'mobil' end));
+  return jsonb_build_object('id', v_id, 'kode', v_kode, 'navn', v_navn, 'epost', v_epost, 'mobil', v_mobil,
+    'selskap', (select navn from selskap where id = p_selskap), 'fra', (select navn from person where id = min_person_id()),
+    'utloper', (now() + interval '14 days')::date);
+end $$;
+
+create function trekk_invitasjon(p_invitasjon uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare i invitasjon;
+begin
+  select * into i from invitasjon where id = p_invitasjon for update;
+  if i.id is null or min_person_id() is null or not (i.invitert_av = min_person_id() or er_admin(i.selskap_id)) then raise exception 'Du kan ikke trekke denne invitasjonen'; end if;
+  if i.brukt_tid is not null then raise exception 'Invitasjonen er allerede godtatt'; end if;
+  if i.trukket_tid is null then
+    update invitasjon set trukket_tid = now() where id = i.id;
+    insert into logg (selskap_id, person_id, handling, detaljer) values (i.selskap_id, min_person_id(), 'invitasjon_trukket', jsonb_build_object('invitasjon', i.id));
+  end if;
+end $$;
+
+-- Den inviterte har logget inn med BankID og \xE5pnet lenken.
+-- Koden alene gir ingenting: den innloggede m\xE5 v\xE6re personen invitasjonen gjelder (navn og f\xF8dselsdato fra BankID).
+create function godta_invitasjon(p_kode text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  i invitasjon; meg uuid := min_person_id(); pe person;
+  m jsonb := nullif(current_setting('request.jwt.claims', true), '')::jsonb -> 'app_metadata';
+  v_ugyldig constant text := 'Invitasjonen er ikke gyldig lenger. Be om en ny.';
+  v_annen constant text := 'Invitasjonen gjelder en annen person enn den som er logget inn';
+begin
+  if auth.uid() is null then raise exception 'Du m\xE5 v\xE6re innlogget'; end if;
+  select * into i from invitasjon where kode_sha256 = encode(sha256(convert_to(coalesce(p_kode, ''), 'UTF8')), 'hex') for update;
+  if i.id is null or i.trukket_tid is not null then raise exception '%', v_ugyldig; end if;
+  if i.brukt_tid is not null then
+    if meg is not null and i.brukt_av = meg then return jsonb_build_object('selskap_id', i.selskap_id, 'selskap', (select navn from selskap where id = i.selskap_id)); end if;
+    raise exception '%', v_ugyldig;
+  end if;
+  if i.utloper <= now() then raise exception '%', v_ugyldig; end if;
+
+  -- F\xF8rste innlogging: personen opprettes eller kobles ut fra navn og f\xF8dselsdato som BankID har bekreftet.
+  if meg is null then
+    if m is null or coalesce(m->>'navn', '') = '' or coalesce(m->>'fodselsdato', '') !~ '^\\d{4}-\\d{2}-\\d{2}$' then raise exception 'Portalen fikk ikke navn og f\xF8dselsdato fra BankID'; end if;
+    if m->>'miljo' is distinct from 'produksjon' and not coalesce(m->>'test_id', '') = any (
+         string_to_array(replace((select verdi from privat.innstilling where navn = 'tillatte_test_id'), ' ', ''), ',')) then
+      raise exception 'Denne testinnloggingen er ikke godkjent enn\xE5';
+    end if;
+    if lower(btrim(m->>'navn')) <> lower(btrim(i.navn)) then raise exception '%', v_annen; end if;
+    meg := knytt_innlogget(auth.uid(), m->>'navn', (m->>'fodselsdato')::date);
+  end if;
+  select * into pe from person where id = meg;
+  if lower(btrim(pe.navn)) <> lower(btrim(i.navn)) then raise exception '%', v_annen; end if;
+
+  -- Invitasjonen gjelder \xE9n bestemt person i registeret eller aksjeeierboken. Samme navn med annen f\xF8dselsdato er en annen person.
+  if i.person_id is not null and i.person_id <> meg then raise exception '%', v_annen; end if;
+
+  if i.grunnlag = 'annet' then
+    -- Lesetilgang gitt av styreleder eller daglig leder. Den som inviterte, m\xE5 fortsatt ha myndigheten.
+    if not exists (select 1 from rolle where selskap_id = i.selskap_id and person_id = i.invitert_av and gyldig_til is null and type in ('styreleder', 'daglig_leder')) then
+      raise exception '%', v_ugyldig;
+    end if;
+    insert into tilgang (selskap_id, person_id, niva, grunnlag, status, godkjent_av, godkjent_tid)
+    values (i.selskap_id, meg, 'leser', 'invitasjon', 'aktiv', i.invitert_av, now())
+    on conflict (selskap_id, person_id) do update set status = 'aktiv', godkjent_av = excluded.godkjent_av, godkjent_tid = now()
+      where tilgang.status <> 'aktiv';
+  end if;
+
+  update invitasjon set brukt_tid = now(), brukt_av = meg where id = i.id;
+  insert into logg (selskap_id, person_id, handling, detaljer) values (i.selskap_id, meg, 'invitasjon_godtatt', jsonb_build_object('invitasjon', i.id));
+  return jsonb_build_object('selskap_id', i.selskap_id, 'selskap', (select navn from selskap where id = i.selskap_id));
+end $$;
+
+-- Oversikten sier om den innloggede kan invitere.
+create or replace function selskap_oversikt(p_selskap uuid) returns jsonb language sql stable as $$
+  select selskap_oversikt_grunn(p_selskap) || jsonb_build_object(
+    'aksjonaer', er_aksjonaer(p_selskap), 'bare_aksjonaer', not har_tilgang(p_selskap), 'i_styret', i_styret(p_selskap),
+    'kan_invitere', kan_invitere(p_selskap))
+$$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array['kan_invitere(uuid)', 'invitasjonsforslag(uuid)', 'selskap_invitasjoner(uuid)', 'inviter(uuid, uuid, text, text, text)',
+                           'trekk_invitasjon(uuid)', 'godta_invitasjon(text)'] loop
+    execute format('revoke execute on function %s from public', f);
+    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;
+    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;
+  end loop;
+  -- Forslagslisten brukes bare av funksjonene over.
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke execute on function invitasjonsforslag(uuid) from authenticated; end if;
+end $$;
+`;
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -3037,7 +3330,24 @@ var byra = { filter: "alle", valgt: [], resultat: null };
 var send = { avkrysset: [], feil: null };
 var bokside = { feil: null, melding: null };
 var frist = { feil: null };
-var tilgang = { feil: null };
+var tilgang = { feil: null, ny: null, invFeil: null, melding: null };
+var ventende = { les() {
+  try {
+    return sessionStorage.getItem("invitasjon");
+  } catch {
+    return null;
+  }
+}, skriv(k) {
+  try {
+    sessionStorage.setItem("invitasjon", k);
+  } catch {
+  }
+}, slett() {
+  try {
+    sessionStorage.removeItem("invitasjon");
+  } catch {
+  }
+} };
 var dok = { felt: {}, sjekk: null, protokoll: null };
 var gf = { felt: {}, res: null };
 var sm = { felt: {}, res: null };
@@ -3118,6 +3428,8 @@ async function start() {
       bokside.feil = bokside.melding = null;
       frist.feil = null;
       tilgang.feil = null;
+      tilgang.invFeil = null;
+      tilgang.ny = null;
       sign.feil = null;
       leggTil.feil = leggTil.melding = null;
       tegn();
@@ -3137,7 +3449,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
@@ -3147,6 +3459,8 @@ async function start() {
     bokside.feil = bokside.melding = null;
     frist.feil = null;
     tilgang.feil = null;
+    tilgang.invFeil = null;
+    tilgang.ny = null;
     sign.feil = null;
     tegn();
   });
@@ -3183,6 +3497,18 @@ async function klikk(ev) {
     Object.assign(byra, { filter: "alle", valgt: [], resultat: null });
     location.hash = "#/";
     await tegn();
+    return;
+  }
+  const ti = ev.target.closest("[data-trekk-invitasjon]");
+  if (ti) {
+    try {
+      await app.som(uid).rpc("trekk_invitasjon", { invitasjon: ti.dataset.trekkInvitasjon });
+      tilgang.invFeil = null;
+      tilgang.ny = null;
+    } catch (err) {
+      tilgang.invFeil = String(err?.message ?? err);
+    }
+    await tegn(false);
     return;
   }
   const er = ev.target.closest("[data-erklaring]");
@@ -3394,6 +3720,17 @@ async function sendSkjema(ev) {
   const bruker = app.som(uid);
   send.feil = bokside.feil = bokside.melding = null;
   tilgang.feil = null;
+  tilgang.invFeil = null;
+  tilgang.ny = null;
+  if (skjema.dataset.skjema === "inviter") {
+    try {
+      tilgang.ny = await bruker.rpc("inviter", { selskap: selskap2, ...kontaktFraSkjema(f) });
+    } catch (err) {
+      tilgang.invFeil = String(err?.message ?? err);
+    }
+    await tegn(false);
+    return;
+  }
   if (skjema.dataset.skjema === "legg-til-selskap") {
     leggTil.feil = leggTil.melding = null;
     try {
@@ -3490,6 +3827,36 @@ async function sendSkjema(ev) {
 async function tegn(tilTopp = true) {
   try {
     const sti = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+    if (sti[0] === "invitasjon" && sti[1]) {
+      if (!/^[0-9a-f]{64}$/.test(sti[1])) {
+        rot.innerHTML = invitasjonFeil(meg, "Lenken er ikke fullstendig. Kopier hele lenken fra invitasjonen.");
+        return;
+      }
+      if (!uid) {
+        ventende.skriv(sti[1]);
+        rot.innerHTML = loggInn(await app.testpersoner(), { bankid: bankidPa(), ...innlogging, invitasjon: true });
+        document.title = "Invitasjon \u2013 Styrbord";
+        return;
+      }
+      ventende.slett();
+      try {
+        const r = await app.som(uid).rpc("godta_invitasjon", { kode: sti[1] });
+        meg = await app.som(uid).rpc("meg");
+        tilgang.melding = `Du er n\xE5 koblet til ${r.selskap}.`;
+        history.replaceState(null, "", location.pathname + `#/selskap/${r.selskap_id}`);
+        return tegn();
+      } catch (err) {
+        rot.innerHTML = invitasjonFeil(meg, String(err?.message ?? err));
+        document.title = "Invitasjon \u2013 Styrbord";
+        return;
+      }
+    }
+    if (uid && ventende.les()) {
+      const k = ventende.les();
+      ventende.slett();
+      location.hash = `#/invitasjon/${k}`;
+      return;
+    }
     if (LIVE2 && uid && !meg) {
       const o = app.okt();
       rot.innerHTML = ikkeKoblet({ navn: o?.navn, testId: o?.test_id });
@@ -3513,7 +3880,7 @@ async function tegn(tilTopp = true) {
         return;
       }
       document.title = `${o.navn} \u2013 Styrbord`;
-      if (o.bare_aksjonaer && sti[2] !== "arkiv") {
+      if (o.bare_aksjonaer && sti[2] !== "arkiv" && sti[2] !== "personer") {
         location.hash = `#/selskap/${o.id}/arkiv`;
         return;
       }
@@ -3535,7 +3902,17 @@ async function tegn(tilTopp = true) {
       if (sti[2] === "aksjeeierbok") rot.innerHTML = aksjeeierbok({ meg, o, bok: await bruker.rpc("selskap_aksjeeierbok", { selskap: o.id }), ...bokside });
       else if (sti[2] === "personer") {
         const t = await bruker.rpc("selskap_tilganger", { selskap: o.id });
-        rot.innerHTML = personerOgTilgang({ meg, o, t, byraer: t.kan_gi_fullmakt ? await bruker.rpc("registrerte_byra") : [], ...tilgang });
+        const inv = o.kan_invitere ? await bruker.rpc("selskap_invitasjoner", { selskap: o.id }) : null;
+        rot.innerHTML = personerOgTilgang({
+          meg,
+          o,
+          t,
+          inv,
+          byraer: t.kan_gi_fullmakt ? await bruker.rpc("registrerte_byra") : [],
+          ...tilgang,
+          lenke: tilgang.ny ? `${location.origin}${location.pathname}#/invitasjon/${tilgang.ny.kode}` : ""
+        });
+        tilgang.melding = null;
       } else if (sti[2] === "signering") {
         const liste = await bruker.rpc("selskap_dokumenter", { selskap: o.id });
         const d = sti[3] ? await bruker.rpc("dokument_detalj", { dokument: sti[3] }) : null;
