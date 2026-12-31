@@ -165,3 +165,11 @@ a.filterknapp { display: inline-flex; align-items: center; text-decoration: none
 .filknapp input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
 .filknapp:focus-within { outline: 3px solid #1A3A6B; outline-offset: 2px; }
 .varsel-info ul { margin: 8px 0 0; padding-left: 20px; }
+
+.opplasting { padding: 0; }
+.opplasting summary { cursor: pointer; padding: 16px 20px; font-weight: 600; color: #1A3A6B; }
+.opplasting[open] summary { border-bottom: 1px solid #E4E4DF; }
+.opplasting form { padding: 20px; max-width: 760px; display: grid; gap: 16px; } .opplasting form p { margin: 0; }
+.felt input[type="file"] { padding: 10px 12px; height: auto; }
+.filkort { padding: 24px; max-width: 760px; display: grid; gap: 8px; }
+.filkort p { margin: 0; }

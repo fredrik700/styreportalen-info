@@ -22,6 +22,9 @@ var RPC = {
   lag_dokument: { sql: "select lag_dokument($1::uuid, $2, $3, $4, $5::dokument_organ, $6::date) as v", verdi: true, args: ["selskap", "type", "tittel", "innhold", "organ", "motedato"] },
   selskap_arkiv: { sql: "select selskap_arkiv($1::uuid) as v", verdi: true, args: ["selskap"] },
   arkiv_dokument: { sql: "select arkiv_dokument($1::uuid) as v", verdi: true, args: ["dokument"] },
+  last_opp_dokument: { sql: "select last_opp_dokument($1::uuid, $2::dokument_organ, $3, $4::date, $5, $6, $7) as v", verdi: true, args: ["selskap", "organ", "tittel", "motedato", "filnavn", "mime", "base64"] },
+  dokument_fil_hent: { sql: "select dokument_fil_hent($1::uuid) as v", verdi: true, args: ["dokument"] },
+  slett_opplastet_dokument: { sql: "select slett_opplastet_dokument($1::uuid)", args: ["dokument"] },
   send_til_signering: { sql: "select send_til_signering($1::uuid, $2::uuid[]) as v", verdi: true, args: ["dokument", "personer"] },
   signer_dokument: { sql: "select signer_dokument($1::uuid, $2) as v", verdi: true, args: ["dokument", "sha256"] },
   trekk_signering: { sql: "select trekk_signering($1::uuid) as v", verdi: true, args: ["dokument"] },
@@ -1124,11 +1127,13 @@ ${enstemmigFelt(felt)}
 ${moteResultat(o, res, "eogf-protokoll", o.kan_redigere, "Du har ikke myndighet til \xE5 lagre dokumenter for selskapet.")}
 </main>`;
 }
+var foreslatt = (d, x) => Boolean(x?.navn) && String(d?.innhold ?? "").includes(`${x.navn}   Signatur:`);
 var DOKSTATUS = { utkast: ["Utkast", "noytral"], til_signering: ["Til signering", "venter"], signert: ["Signert", "ok"], arkivert: ["Arkivert", "noytral"] };
 var tid = (t) => t ? `${dato(String(t).slice(0, 10))} kl. ${new Date(t).toLocaleTimeString("nb-NO", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Oslo" }).replace(":", ".")}` : "";
 var signertAv = (d) => `${d.signatarer.filter((x) => x.signert_tid).length} av ${d.signatarer.length}`;
 var testmerke = '<p class="dempet">Testsignering. BankID er ikke koblet p\xE5, s\xE5 signaturen er en registrering i portalen og ikke en elektronisk signatur.</p>';
-function signering({ meg: meg2, o, liste }) {
+function signering({ meg: meg2, o, liste: alle }) {
+  const liste = { ...alle, dokumenter: alle.dokumenter.filter((d) => d.status !== "arkivert") };
   const mine = liste.dokumenter.filter((d) => d.min_tur);
   return `${testbanner()}${toppMeny(meg2, mitt(o), "Signering")}<main class="innhold">
 <div class="tittelrad"><div><h1>Signering</h1><p class="dempet">${e(o.navn)}. Dokumenter lages under M\xF8ter og protokoller eller Dokumenter.</p></div></div>
@@ -1146,8 +1151,12 @@ function signerDokument({ meg: meg2, o, d, liste, feil = null }) {
 <div class="tittelrad"><div><h1>${e(d.tittel)}</h1><p class="dempet">${e(o.navn)} \xB7 ${chip(...DOKSTATUS[d.status])}${d.signert_tid ? ` \xB7 Ferdig signert ${e(tid(d.signert_tid))}` : ""}</p></div></div>
 ${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
 ${d.uendret ? "" : `<p class="alvor" role="alert">Teksten er endret etter at dokumentet ble sendt til signering. Det kan ikke signeres.</p>`}
-<section><pre class="protokoll kort" tabindex="0" aria-label="Dokumentets tekst">${e(d.innhold)}</pre>
-<p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av teksten (SHA-256): ${e(d.sha256)}</p></section>
+${d.fil ? `<section><div class="kort filkort"><p><strong>${e(d.fil.filnavn)}</strong> \xB7 ${e(kb(d.fil.storrelse))}</p>
+<p class="morkdempet">Lastet opp ${e(tid(d.fil.lastet_opp))}${d.fil.lastet_opp_av ? ` av ${e(d.fil.lastet_opp_av)}` : ""}. Dokumentet er signert utenfor portalen, og portalen har ikke kontrollert signaturene.</p>
+<div><button type="button" class="knapp primar" data-apne-fil="${e(d.id)}">\xC5pne filen</button></div></div>
+<p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av filen (SHA-256): ${e(d.sha256)}</p>
+${d.kan_fjerne ? `<p><button type="button" class="lenkeknapp" data-fjern-opplastet="${e(d.id)}">Fjern dokumentet fra arkivet</button></p>` : ""}</section>` : `<section><pre class="protokoll kort" tabindex="0" aria-label="Dokumentets tekst">${e(d.innhold)}</pre>
+<p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av teksten (SHA-256): ${e(d.sha256)}</p></section>`}
 ${d.signatarer.length ? `<section><h2>Signaturer</h2><div class="kort rull"><table class="t" style="min-width: 520px">
 <thead><tr><th scope="col" style="width: 50%">Navn</th><th scope="col" style="width: 50%">Status</th></tr></thead>
 <tbody>${d.signatarer.map((x) => `<tr><th scope="row">${e(x.navn)}</th><td>${x.signert_tid ? `Signert ${e(tid(x.signert_tid))}` : "Venter"}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
@@ -1155,8 +1164,8 @@ ${d.status === "til_signering" && d.min_tur && d.uendret ? `<section><form class
 <label class="avkryss"><input type="checkbox" name="lest" value="ja" required><span>Jeg har lest dokumentet og signerer det som ${e(meg2.navn)}.</span></label>
 ${testmerke}<div><button class="knapp primar">Signer</button></div></fieldset></form></section>` : ""}
 ${d.status === "utkast" && d.kan_redigere ? `<section><form class="skjema kort" data-skjema="send-signering" data-dokument="${e(d.id)}" style="max-width: 640px"><fieldset><legend>Hvem skal signere?</legend>
-${liste.kan_signere.map((x) => `<label class="avkryss"><input type="checkbox" name="person" value="${e(x.person_id)}"><span>${e(x.navn)}, ${e((ROLLE[x.rolle] ?? x.rolle).toLowerCase())}</span></label>`).join("")}
-<p class="dempet">Bare personer med rolle i selskapet kan signere. N\xE5r dokumentet er sendt, kan teksten ikke endres.</p>
+${liste.kan_signere.map((x) => `<label class="avkryss"><input type="checkbox" name="person" value="${e(x.person_id)}"${foreslatt(d, x) ? " checked" : ""}><span>${e(x.navn)}, ${e((ROLLE[x.rolle] ?? x.rolle).toLowerCase())}</span></label>`).join("")}
+<p class="dempet">${liste.kan_signere.some((x) => foreslatt(d, x)) ? "Portalen har krysset av dem som st\xE5r med signaturlinje i dokumentet. Rett hvis det ikke stemmer. " : ""}Bare personer med rolle i selskapet kan signere. N\xE5r dokumentet er sendt, kan teksten ikke endres.</p>
 <div><button class="knapp primar">Send til signering</button></div></fieldset></form>
 <p><button type="button" class="lenkeknapp" data-slett-utkast="${e(d.id)}">Slett utkastet</button></p></section>` : ""}
 ${d.status === "til_signering" && d.kan_redigere && ingenSignert ? `<p><button type="button" class="lenkeknapp" data-trekk-signering="${e(d.id)}">Trekk dokumentet tilbake til utkast</button></p>` : ""}
@@ -1177,8 +1186,23 @@ function arkivInnsyn(a) {
   return "Du ser signerte protokoller fra generalforsamlingen og selskapets dokumenter. Styrets protokoller er bare for styret.";
 }
 var ramse2 = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} og ${l.at(-1)}`;
-var arkivStatus = (d) => d.status === "signert" && d.signatarer.length ? `Signert av ${ramse2(d.signatarer.map((x) => x.navn))}` : d.status === "signert" || d.status === "arkivert" ? "Gjeldende" : d.status === "til_signering" ? `Til signering, ${signertAv(d)} har signert` : "Utkast";
-function arkiv({ meg: meg2, o, a, fane = "alle" }) {
+var arkivStatus = (d) => d.kilde === "opplastet" ? "Lastet opp. Signert utenfor portalen." : d.status === "signert" && d.signatarer.length ? `Signert av ${ramse2(d.signatarer.map((x) => x.navn))}` : d.status === "signert" || d.status === "arkivert" ? "Gjeldende" : d.status === "til_signering" ? `Til signering, ${signertAv(d)} har signert` : "Utkast";
+var kb = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} kB`;
+function opplasting(o, a, opp2 = {}) {
+  if (!a.kan_redigere) return "";
+  const organer = Object.entries(ORGAN).filter(([id]) => id !== "styre" || a.i_styret);
+  const v = (k) => e(opp2.felt?.[k] ?? "");
+  return `<section><details class="kort opplasting"${opp2.feil || opp2.apen ? " open" : ""}><summary>Legg inn et eldre dokument</summary>
+<form class="skjema" data-skjema="last-opp"><p class="morkdempet">For protokoller og avtaler som er signert p\xE5 papir eller i et annet system. Portalen kan ikke kontrollere signaturene, og dokumentet merkes som lastet opp.</p>
+${opp2.feil ? `<p class="varsel-feil" role="alert">${e(opp2.feil)}</p>` : ""}
+<label class="felt"><span>Fil (PDF, JPEG eller PNG, h\xF8yst 5 MB)</span><input type="file" name="fil" accept=".pdf,image/jpeg,image/png" required></label>
+<div class="feltrad"><label class="felt"><span>H\xF8rer til</span><select name="organ" required><option value="">Velg</option>${organer.map(([id, navn]) => `<option value="${e(id)}"${opp2.felt?.organ === id ? " selected" : ""}>${e(navn)}</option>`).join("")}</select></label>
+<label class="felt"><span>M\xF8tedato eller dokumentets dato</span><input type="date" name="motedato" value="${v("motedato")}" required></label></div>
+<label class="felt"><span>Tittel</span><input name="tittel" value="${v("tittel")}" placeholder="Protokoll fra ordin\xE6r generalforsamling 2024" autocomplete="off" required></label>
+<p class="dempet">Organet avgj\xF8r hvem som f\xE5r se dokumentet. Protokoller fra generalforsamlingen blir synlige for aksjon\xE6rene med en gang. ${a.i_styret ? "Styredokumenter ses bare av styret og daglig leder. " : ""}En avtale ses forel\xF8pig bare av den som laster den opp.</p>
+<div><button class="knapp primar"${opp2.status === "laster" ? " disabled" : ""}>${opp2.status === "laster" ? "Laster opp \u2026" : "Last opp til arkivet"}</button></div></form></details></section>`;
+}
+function arkiv({ meg: meg2, o, a, fane = "alle", opp: opp2 = {} }) {
   const valgt = ARKIVFANER[fane] ? fane : "alle";
   const synlige = Object.entries(ARKIVFANER).filter(([id, [, f]]) => id === "alle" || a.dokumenter.some(f) || id === "styre" && a.i_styret || id === "gf");
   const rader = a.dokumenter.filter(ARKIVFANER[valgt][1]);
@@ -1188,6 +1212,7 @@ function arkiv({ meg: meg2, o, a, fane = "alle" }) {
 <div class="tittelrad"><div><h1>Arkiv</h1><p class="dempet">${e(o.navn)}. Protokoller og dokumenter, sortert etter organ og \xE5r.</p></div></div>
 <p class="morkdempet">${e(arkivInnsyn(a))}</p>
 <nav class="filter" aria-label="Organ">${synlige.map(([id, [navn, f]]) => `<a class="filterknapp" href="${base}${id === "alle" ? "" : "/" + id}"${id === valgt ? ' aria-current="page"' : ""}>${e(navn)} (${a.dokumenter.filter(f).length})</a>`).join("")}</nav>
+${opplasting(o, a, opp2)}
 ${rader.length ? ar.map((aar) => `<section><h2>${e(aar)}</h2><div class="kort"><ul class="tidslinje">${rader.filter((d) => String(d.dato).startsWith(aar)).map((d) => `<li>
 <div class="tidslinje-dato">${e(dato(d.dato, false))}</div>
 <div class="tidslinje-tekst"><a href="${base}/dok/${e(d.id)}">${e(d.tittel)}</a><div class="dempet">${e(arkivStatus(d))}</div></div>
@@ -1197,14 +1222,18 @@ ${rader.length ? ar.map((aar) => `<section><h2>${e(aar)}</h2><div class="kort"><
 function arkivDokument({ meg: meg2, o, a, d }) {
   return `${testbanner()}${toppMeny(meg2, mitt(o), "Arkiv")}<main class="innhold">
 <p><a href="#/selskap/${e(o.id)}/arkiv">Hele arkivet</a></p>
-<div class="tittelrad"><div><h1>${e(d.tittel)}</h1><p class="dempet">${e(o.navn)} \xB7 ${chip(ORGAN[d.organ] ?? d.organ, d.organ === "styre" ? "ok" : "noytral")} ${chip(...DOKSTATUS[d.status])}${d.motedato ? ` \xB7 ${e(dato(d.motedato))}` : ""}</p></div></div>
+<div class="tittelrad"><div><h1>${e(d.tittel)}</h1><p class="dempet">${e(o.navn)} \xB7 ${chip(ORGAN[d.organ] ?? d.organ, d.organ === "styre" ? "ok" : "noytral")} ${d.kilde === "opplastet" ? chip("Lastet opp", "noytral") : chip(...DOKSTATUS[d.status])}${d.motedato ? ` \xB7 ${e(dato(d.motedato))}` : ""}</p></div></div>
 ${d.uendret ? "" : `<p class="alvor" role="alert">Teksten stemmer ikke med fingeravtrykket fra signeringen.</p>`}
-<section><pre class="protokoll kort" tabindex="0" aria-label="Dokumentets tekst">${e(d.innhold)}</pre>
-<p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av teksten (SHA-256): ${e(d.sha256)}</p></section>
+${d.fil ? `<section><div class="kort filkort"><p><strong>${e(d.fil.filnavn)}</strong> \xB7 ${e(kb(d.fil.storrelse))}</p>
+<p class="morkdempet">Lastet opp ${e(tid(d.fil.lastet_opp))}${d.fil.lastet_opp_av ? ` av ${e(d.fil.lastet_opp_av)}` : ""}. Dokumentet er signert utenfor portalen, og portalen har ikke kontrollert signaturene.</p>
+<div><button type="button" class="knapp primar" data-apne-fil="${e(d.id)}">\xC5pne filen</button></div></div>
+<p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av filen (SHA-256): ${e(d.sha256)}</p>
+${d.kan_fjerne ? `<p><button type="button" class="lenkeknapp" data-fjern-opplastet="${e(d.id)}">Fjern dokumentet fra arkivet</button></p>` : ""}</section>` : `<section><pre class="protokoll kort" tabindex="0" aria-label="Dokumentets tekst">${e(d.innhold)}</pre>
+<p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av teksten (SHA-256): ${e(d.sha256)}</p></section>`}
 ${d.signatarer.length ? `<section><h2>Signaturer</h2><div class="kort rull"><table class="t" style="min-width: 520px">
 <thead><tr><th scope="col" style="width: 50%">Navn</th><th scope="col" style="width: 50%">Status</th></tr></thead>
 <tbody>${d.signatarer.map((x) => `<tr><th scope="row">${e(x.navn)}</th><td>${x.signert_tid ? `Signert ${e(tid(x.signert_tid))}` : "Venter"}</td></tr>`).join("")}</tbody></table></div>${testmerke}</section>` : ""}
-${d.status !== "signert" && !a.bare_aksjonaer ? `<p><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">\xC5pne i Signering</a></p>` : ""}
+${d.status !== "signert" && d.kilde !== "opplastet" && !a.bare_aksjonaer ? `<p><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">\xC5pne i Signering</a></p>` : ""}
 </main>`;
 }
 var KB = 216;
@@ -2641,6 +2670,9 @@ var arkiv_default = "-- Styrbord: dokumentarkiv med innsyn etter organ.\n-- Hver
 // supabase/migrations/0015_konsernkart.sql
 var konsernkart_default = "-- Styrbord: eierskap gjennom holdingselskap, og konsernkartet.\n\n-- Aksjon\xE6r: st\xE5r selv i aksjeeierboken, eller er styreleder eller daglig leder i et selskap som gj\xF8r det.\n-- Bare ett ledd: den som leder holdingselskapet, f\xE5r aksjon\xE6rens innsyn i selskapet det eier aksjer i.\ncreate or replace function er_aksjonaer(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select min_person_id() is not null and exists (\n    select 1 from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id\n    where a.selskap_id = p_selskap and p.avhendet is null\n      and (a.person_id = min_person_id()\n           or exists (select 1 from selskap h join rolle r on r.selskap_id = h.id\n                      where h.orgnr = a.eier_orgnr and r.person_id = min_person_id() and r.gyldig_til is null\n                        and r.type in ('styreleder', 'daglig_leder'))))\n$$;\n\n-- Kartet: hvem som eier hva blant selskapene den innloggede er involvert i.\n-- Viser eierandeler som den innloggede selv har, og andeler eid av selskaper. Andre personers andeler sl\xE5s sammen til \xABandre\xBB.\ncreate function mitt_kart() returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  with mine as (select s.id, s.orgnr, s.navn from selskap s where har_tilgang(s.id) or er_aksjonaer(s.id)),\n  eie as (\n    select a.selskap_id, a.eier_orgnr, a.person_id, min(a.navn) as navn, sum(p.til_nr - p.fra_nr + 1) as antall\n    from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null\n    where a.selskap_id in (select id from mine)\n    group by a.selskap_id, a.eier_orgnr, a.person_id),\n  tot as (select selskap_id, sum(antall) as n from eie group by selskap_id)\n  select case when min_person_id() is null then null else jsonb_build_object(\n    'meg', (select jsonb_build_object('id', id, 'navn', navn) from person where id = min_person_id()),\n    'eierskap', coalesce((select jsonb_agg(jsonb_build_object(\n        'selskap_id', e.selskap_id,\n        'meg', e.person_id is not null and e.person_id = min_person_id(),\n        'eier_selskap_id', (select m.id from mine m where m.orgnr = e.eier_orgnr),\n        'eier_orgnr', e.eier_orgnr, 'eier_navn', e.navn,\n        'antall', e.antall, 'andel', round(100.0 * e.antall / t.n, 1)) order by e.antall desc)\n      from eie e join tot t on t.selskap_id = e.selskap_id\n      where e.eier_orgnr is not null or e.person_id = min_person_id()), '[]'),\n    'andre', coalesce((select jsonb_object_agg(x.selskap_id, x.andel) from (\n        select e.selskap_id, round(100.0 * sum(e.antall) / max(t.n), 1) as andel\n        from eie e join tot t on t.selskap_id = e.selskap_id\n        where e.eier_orgnr is null and e.person_id is distinct from min_person_id() group by e.selskap_id) x), '{}')) end\n$$;\n\nrevoke execute on function mitt_kart() from public;\ndo $$\nbegin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke execute on function mitt_kart() from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then grant execute on function mitt_kart() to authenticated; end if;\nend $$;\n";
 
+// supabase/migrations/0016_opplasting.sql
+var opplasting_default = "-- Styrbord: opplasting av eldre, signerte dokumenter til arkivet.\n-- Filen ligger i databasen og kan bare n\xE5s gjennom funksjonene her, som f\xF8lger de samme innsynsreglene som resten av arkivet.\n-- Portalen kan ikke kontrollere signaturene p\xE5 et opplastet dokument. Det merkes derfor som opplastet, ikke som signert i portalen.\n\nalter table dokument add column kilde text not null default 'portal' check (kilde in ('portal', 'opplastet'));\n\ncreate table dokument_fil (\n  dokument_id uuid primary key references dokument on delete cascade,\n  filnavn text not null,\n  mime text not null check (mime in ('application/pdf', 'image/jpeg', 'image/png')),\n  storrelse int not null check (storrelse > 0 and storrelse <= 5242880),\n  sha256 text not null,\n  innhold bytea not null,\n  lastet_opp_av uuid references person,\n  lastet_opp timestamptz not null default now()\n);\n-- Ingen leseregel: tabellen n\xE5s bare gjennom funksjonene under.\nalter table dokument_fil enable row level security;\nrevoke all on dokument_fil from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on dokument_fil from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on dokument_fil from authenticated; end if;\nend $$;\n\ncreate function last_opp_dokument(p_selskap uuid, p_organ dokument_organ, p_tittel text, p_motedato date, p_filnavn text, p_mime text, p_base64 text) returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_id uuid; v_fil bytea; v_navn text := left(regexp_replace(coalesce(btrim(p_filnavn), ''), '[\\\\/[:cntrl:]]', '_', 'g'), 200);\nbegin\n  if min_person_id() is null or not kan_redigere(p_selskap) then raise exception 'Du har ikke myndighet til \xE5 legge inn dokumenter for selskapet'; end if;\n  if p_organ is null then raise exception 'Velg hvilket organ dokumentet h\xF8rer til'; end if;\n  if p_organ = 'styre' and not i_styret(p_selskap) then raise exception 'Bare styret kan legge inn styredokumenter'; end if;\n  if coalesce(btrim(p_tittel), '') = '' then raise exception 'Dokumentet m\xE5 ha en tittel'; end if;\n  if p_motedato is null then raise exception 'Oppgi m\xF8tedato eller dokumentets dato'; end if;\n  if p_motedato > current_date then raise exception 'Datoen kan ikke v\xE6re fram i tid for et dokument som allerede er signert'; end if;\n  if p_mime not in ('application/pdf', 'image/jpeg', 'image/png') then raise exception 'Bare PDF, JPEG og PNG kan lastes opp'; end if;\n  if length(coalesce(p_base64, '')) > 7200000 then raise exception 'Filen er for stor. Grensen er 5 MB.'; end if;\n  begin v_fil := decode(p_base64, 'base64'); exception when others then raise exception 'Filen kunne ikke leses'; end;\n  if v_fil is null or length(v_fil) = 0 then raise exception 'Filen er tom'; end if;\n  if length(v_fil) > 5242880 then raise exception 'Filen er for stor. Grensen er 5 MB.'; end if;\n  -- Innholdet m\xE5 stemme med filtypen. Det hindrer at noe annet lastes opp under navnet PDF.\n  if (p_mime = 'application/pdf' and substring(v_fil from 1 for 5) <> '\\x255044462d'::bytea)\n     or (p_mime = 'image/jpeg' and substring(v_fil from 1 for 3) <> '\\xffd8ff'::bytea)\n     or (p_mime = 'image/png' and substring(v_fil from 1 for 8) <> '\\x89504e470d0a1a0a'::bytea) then\n    raise exception 'Innholdet i filen stemmer ikke med filtypen';\n  end if;\n  if v_navn = '' then v_navn := 'dokument'; end if;\n  insert into dokument (selskap_id, type, tittel, status, innhold, opprettet_av, organ, motedato, kilde)\n  values (p_selskap, case when p_organ = 'avtale' then 'avtale' when p_organ = 'selskap' then 'dokument' else 'protokoll' end,\n          left(btrim(p_tittel), 200), 'arkivert', null, min_person_id(), p_organ, p_motedato, 'opplastet') returning id into v_id;\n  insert into dokument_fil (dokument_id, filnavn, mime, storrelse, sha256, innhold, lastet_opp_av)\n  values (v_id, v_navn, p_mime, length(v_fil), encode(sha256(v_fil), 'hex'), v_fil, min_person_id());\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (p_selskap, min_person_id(), 'dokument_lastet_opp', jsonb_build_object('dokument', v_id, 'tittel', left(btrim(p_tittel), 200), 'organ', p_organ, 'sha256', encode(sha256(v_fil), 'hex')));\n  return v_id;\nend $$;\n\n-- Selve filen, for den som har innsyn i dokumentet.\ncreate function dokument_fil_hent(p_dokument uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select jsonb_build_object('filnavn', f.filnavn, 'mime', f.mime, 'storrelse', f.storrelse, 'sha256', f.sha256, 'base64', translate(encode(f.innhold, 'base64'), E'\\n', ''))\n  from dokument d join dokument_fil f on f.dokument_id = d.id\n  where d.id = p_dokument and kan_se_dokument(d)\n$$;\n\n-- Et opplastet dokument kan fjernes av den som la det inn, eller av styreleder og daglig leder. Det loggf\xF8res.\ncreate function slett_opplastet_dokument(p_dokument uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare d dokument;\nbegin\n  select * into d from dokument where id = p_dokument;\n  if d.id is null or min_person_id() is null or not kan_se_dokument(d) then raise exception 'Dokumentet finnes ikke'; end if;\n  if d.kilde <> 'opplastet' then raise exception 'Bare opplastede dokumenter kan fjernes her'; end if;\n  if not (d.opprettet_av = min_person_id() or er_admin(d.selskap_id)) then raise exception 'Du har ikke myndighet til \xE5 fjerne dokumentet'; end if;\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (d.selskap_id, min_person_id(), 'opplastet_dokument_fjernet', jsonb_build_object('dokument', d.id, 'tittel', d.tittel, 'organ', d.organ, 'sha256', (select sha256 from dokument_fil where dokument_id = d.id)));\n  delete from dokument where id = d.id;\nend $$;\n\n-- Arkivlisten og dokumentvisningen f\xE5r med om dokumentet er lastet opp, og opplysninger om filen (ikke innholdet).\ncreate or replace function selskap_arkiv(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when min_person_id() is null or not (har_tilgang(p_selskap) or er_aksjonaer(p_selskap)) then null else jsonb_build_object(\n    'selskap', jsonb_build_object('id', s.id, 'navn', s.navn, 'orgnr', s.orgnr),\n    'i_styret', i_styret(p_selskap), 'aksjonaer', er_aksjonaer(p_selskap), 'fullmakt', har_fullmakt(p_selskap),\n    'bare_aksjonaer', not har_tilgang(p_selskap), 'kan_redigere', kan_redigere(p_selskap),\n    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', d.id, 'organ', d.organ, 'type', d.type, 'tittel', d.tittel, 'status', d.status, 'kilde', d.kilde,\n        'motedato', d.motedato, 'dato', coalesce(d.motedato, d.signert_tid::date, d.opprettet::date),\n        'signert_tid', d.signert_tid,\n        'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid) order by p.navn)\n            from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id\n            where x.dokument_id = d.id), '[]'))\n        order by coalesce(d.motedato, d.signert_tid::date, d.opprettet::date) desc, d.opprettet desc)\n      from dokument d where d.selskap_id = p_selskap and kan_se_dokument(d)), '[]')) end\n  from selskap s where s.id = p_selskap\n$$;\n\ncreate or replace function arkiv_dokument(p_dokument uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select jsonb_build_object('id', d.id, 'selskap_id', d.selskap_id, 'organ', d.organ, 'type', d.type, 'tittel', d.tittel, 'status', d.status, 'kilde', d.kilde,\n    'motedato', d.motedato, 'innhold', d.innhold, 'sha256', coalesce(f.sha256, d.innhold_sha256, fingeravtrykk(d.innhold)),\n    'uendret', case when f.dokument_id is not null then f.sha256 = encode(sha256(f.innhold), 'hex') else d.innhold_sha256 is null or d.innhold_sha256 = fingeravtrykk(d.innhold) end,\n    'signert_tid', d.signert_tid,\n    'fil', case when f.dokument_id is null then null else jsonb_build_object('filnavn', f.filnavn, 'mime', f.mime, 'storrelse', f.storrelse, 'lastet_opp', f.lastet_opp, 'lastet_opp_av', (select navn from person where id = f.lastet_opp_av)) end,\n    'kan_fjerne', d.kilde = 'opplastet' and (d.opprettet_av = min_person_id() or er_admin(d.selskap_id)),\n    'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode) order by p.navn)\n        from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id\n        where x.dokument_id = d.id), '[]'))\n  from dokument d left join dokument_fil f on f.dokument_id = d.id where d.id = p_dokument and kan_se_dokument(d)\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['last_opp_dokument(uuid, dokument_organ, text, date, text, text, text)', 'dokument_fil_hent(uuid)', 'slett_opplastet_dokument(uuid)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -2694,6 +2726,7 @@ var gf = { felt: {}, res: null };
 var sm = { felt: {}, res: null };
 var eo = { felt: {}, res: null };
 var tolkFor = (o, fane) => tolk3.selskap !== o.id ? {} : tolk3.fra && tolk3.fane !== fane ? {} : tolk3;
+var opp = {};
 var tolk3 = {};
 var denne = (x, o) => x.selskap === o.id ? { felt: x.felt, res: x.res } : {};
 var sign = { feil: null };
@@ -2787,7 +2820,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
@@ -3012,6 +3045,28 @@ function lyttEtterFiler() {
   rot.addEventListener("click", (ev) => {
     if (ev.target.closest("[data-tolk-eksempel]")) visEksempel();
   });
+  rot.addEventListener("click", async (ev) => {
+    const apne = ev.target.closest("[data-apne-fil]"), fjern = ev.target.closest("[data-fjern-opplastet]");
+    if (!apne && !fjern) return;
+    try {
+      if (apne) {
+        const fil = await app.som(uid).rpc("dokument_fil_hent", { dokument: apne.dataset.apneFil });
+        if (!fil) throw new Error("Filen finnes ikke, eller du har ikke innsyn i den.");
+        const bytes = Uint8Array.from(atob(fil.base64), (c) => c.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes], { type: fil.mime }));
+        const a = Object.assign(document.createElement("a"), { href: url, download: fil.filnavn });
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 6e4);
+      } else if (window.confirm("Fjerne dokumentet fra arkivet? Det kan ikke angres.")) {
+        await app.som(uid).rpc("slett_opplastet_dokument", { dokument: fjern.dataset.fjernOpplastet });
+        location.hash = location.hash.replace(/\/arkiv\/.*$/, "/arkiv");
+      }
+    } catch (err) {
+      window.alert(err?.message ?? "Det gikk ikke");
+    }
+  });
 }
 async function sendSkjema(ev) {
   const skjema = ev.target.closest("[data-skjema]");
@@ -3055,6 +3110,28 @@ async function sendSkjema(ev) {
       if (skjema.dataset.skjema === "signer") await bruker.rpc("signer_dokument", { dokument: skjema.dataset.dokument, sha256: skjema.dataset.sha });
     } catch (err) {
       sign.feil = String(err?.message ?? err);
+    }
+    await tegn(false);
+    return;
+  }
+  if (skjema.dataset.skjema === "last-opp") {
+    const fil = skjema.querySelector("input[name=fil]")?.files?.[0];
+    const felt = { organ: f.organ, motedato: f.motedato, tittel: f.tittel };
+    Object.keys(opp).forEach((k) => delete opp[k]);
+    Object.assign(opp, { selskap: selskap2, felt, apen: true });
+    try {
+      if (!fil) throw new Error("Velg en fil.");
+      if (fil.size > 5 * 1024 * 1024) throw new Error("Filen er for stor. Grensen er 5 MB.");
+      const ende = (fil.name.split(".").pop() ?? "").toLowerCase();
+      const mime = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" }[ende];
+      if (!mime) throw new Error("Bare PDF, JPEG og PNG kan lastes opp.");
+      const base64 = tilBase64(new Uint8Array(await fil.arrayBuffer()));
+      const nyId = await bruker.rpc("last_opp_dokument", { selskap: selskap2, organ: f.organ || null, tittel: f.tittel, motedato: f.motedato || null, filnavn: fil.name, mime, base64 });
+      Object.keys(opp).forEach((k) => delete opp[k]);
+      location.hash = `#/selskap/${selskap2}/arkiv/dok/${nyId}`;
+      return;
+    } catch (err) {
+      opp.feil = err?.message ?? "Filen kunne ikke lastes opp";
     }
     await tegn(false);
     return;
@@ -3133,7 +3210,7 @@ async function tegn(tilTopp = true) {
           rot.innerHTML = ingenTilgang(meg);
           return;
         }
-        rot.innerHTML = d ? arkivDokument({ meg, o, a, d }) : arkiv({ meg, o, a, fane: sti[3] ?? "alle" });
+        rot.innerHTML = d ? arkivDokument({ meg, o, a, d }) : arkiv({ meg, o, a, fane: sti[3] ?? "alle", opp: opp.selskap === o.id ? opp : {} });
         if (tilTopp === true) window.scrollTo(0, 0);
         return;
       }
