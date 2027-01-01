@@ -36,6 +36,9 @@ var RPC = {
   dokument_fil_hent: { sql: "select dokument_fil_hent($1::uuid) as v", verdi: true, args: ["dokument"] },
   slett_opplastet_dokument: { sql: "select slett_opplastet_dokument($1::uuid)", args: ["dokument"] },
   send_til_signering: { sql: "select send_til_signering($1::uuid, $2::uuid[]) as v", verdi: true, args: ["dokument", "personer"] },
+  send_til_signering_med_andre: { sql: "select send_til_signering_med_andre($1::uuid, $2::uuid[], $3::jsonb) as v", verdi: true, args: ["dokument", "personer", "andre"] },
+  mine_signeringer: { sql: "select mine_signeringer() as v", verdi: true, args: [] },
+  mitt_dokument: { sql: "select mitt_dokument($1::uuid) as v", verdi: true, args: ["dokument"] },
   signer_dokument: { sql: "select signer_dokument($1::uuid, $2) as v", verdi: true, args: ["dokument", "sha256"] },
   trekk_signering: { sql: "select trekk_signering($1::uuid) as v", verdi: true, args: ["dokument"] },
   slett_utkast: { sql: "select slett_utkast($1::uuid) as v", verdi: true, args: ["dokument"] },
@@ -694,13 +697,13 @@ var MENY = [
   ["Revisor", "revisor"],
   ["Personer og tilgang", "personer"]
 ];
-var mitt = (o) => ({ kan_invitere: o.kan_invitere, id: o.id, navn: o.navn, fullmakt: o.fullmakt, niva: o.niva, aksjonaer: o.aksjonaer, bare_aksjonaer: o.bare_aksjonaer, roller: o.roller.filter((r) => r.meg).map((r) => r.type) });
+var mitt = (o) => ({ kan_invitere: o.kan_invitere, venter_min_signatur: o.venter_min_signatur, id: o.id, navn: o.navn, fullmakt: o.fullmakt, niva: o.niva, aksjonaer: o.aksjonaer, bare_aksjonaer: o.bare_aksjonaer, roller: o.roller.filter((r) => r.meg).map((r) => r.type) });
 function toppMeny(meg2, s, aktiv = "Oversikt") {
   return `<div class="topp"><div class="topp-inn bred"><div class="topp-venstre"><a class="merke" href="#/selskaper">${LOGO}<span>styrbord</span></a>
 <a class="bytt" href="#/selskaper" aria-label="Bytt selskap"><span class="bytt-tekst"><span class="bytt-navn">${e(s.navn)}</span><span class="bytt-rolle">${e(minRolle(s))}</span></span>
 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="#C4CFDC" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6l3-3 3 3M5 10l3 3 3-3"></path></svg></a></div>
 <div class="topp-bruker"><span class="topp-navn">${e(meg2.navn)}</span><button type="button" class="lenkeknapp lys" data-loggut>Logg ut</button></div></div></div>
-<div class="meny"><nav aria-label="Hovedmeny">${(s.bare_aksjonaer ? MENY.filter(([, sti]) => sti === "arkiv" || sti === "personer") : MENY).map(([navn, sti]) => `<a href="#/selskap/${e(s.id)}${sti ? "/" + sti : ""}"${navn === aktiv ? ' aria-current="page"' : ""}>${e(navn)}</a>`).join("")}</nav></div>`;
+<div class="meny"><nav aria-label="Hovedmeny">${(s.bare_aksjonaer ? MENY.filter(([, sti]) => sti === "arkiv" || sti === "personer") : MENY).map(([navn, sti]) => `<a href="#/selskap/${e(s.id)}${sti ? "/" + sti : ""}"${navn === aktiv ? ' aria-current="page"' : ""}>${e(navn)}${sti === "signering" && s.venter_min_signatur > 0 ? ` <span class="menytall" aria-label="${e(s.venter_min_signatur)} venter p\xE5 din signatur">${e(s.venter_min_signatur)}</span>` : ""}</a>`).join("")}</nav></div>`;
 }
 function forslagTekst(f) {
   const hva = `${OPPGAVE[f.type] ?? f.type}${f.periode ? " for " + f.periode : ""}`;
@@ -714,9 +717,19 @@ function statusForSelskap(s) {
   if (s.mangler > 0) return ["Mangler opplysninger", "venter"];
   return ["I orden", "ok"];
 }
-function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null }) {
+var signerlenke = (d) => d.i_selskapet ? `#/selskap/${e(d.selskap_id)}/signering/${e(d.dokument_id)}` : `#/signer/${e(d.dokument_id)}`;
+function minSignering(signeringer = []) {
+  const venter = signeringer.filter((d) => d.min_tur), ferdig = signeringer.filter((d) => !d.min_tur).slice(0, 5);
+  if (!venter.length && !ferdig.length) return "";
+  return `<section><div class="seksjonstopp"><h2>${venter.length ? "Venter p\xE5 din signatur" : "Dine signeringer"}</h2></div>
+${venter.length ? `<div class="kort">${venter.map((d) => `<div class="forslagrad"><div class="forslagrad-tekst"><div class="forslagrad-tittel">${e(d.tittel)}</div><div class="dempet">${e(d.selskap)}.${d.sendt_tid ? ` Sendt ${e(dato(String(d.sendt_tid).slice(0, 10)))}.` : ""}</div></div>
+<a class="knapp primar" href="${signerlenke(d)}">Les og signer</a></div>`).join("")}</div>` : ""}
+${ferdig.length ? `<details class="kort"><summary>Signert av deg (${ferdig.length})</summary>${ferdig.map((d) => `<p><a href="${signerlenke(d)}">${e(d.tittel)}</a> <span class="dempet">\xB7 ${e(d.selskap)} \xB7 ${d.status === "signert" ? "ferdig signert" : "venter p\xE5 andre"}</span></p>`).join("")}</details>` : ""}</section>`;
+}
+function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null, signeringer = [] }) {
   const klare = forslag.filter((f) => f.status !== "mangler_opplysninger" && f.kan_bekrefte);
-  const overskrift = !selskaper.length ? "Du har ingen selskaper enn\xE5" : klare.length ? `${TALLORD[klare.length] ?? klare.length} forslag er ${klare.length === 1 ? "klart" : "klare"} til bekreftelse` : forslag.length ? "Ingenting er klart til bekreftelse enn\xE5" : "Alt er i orden";
+  const venterSign = signeringer.filter((d) => d.min_tur).length;
+  const overskrift = venterSign && !klare.length ? `${flertall(venterSign, "dokument venter", "dokumenter venter")} p\xE5 din signatur` : !selskaper.length ? "Du har ingen selskaper enn\xE5" : klare.length ? `${TALLORD[klare.length] ?? klare.length} forslag er ${klare.length === 1 ? "klart" : "klare"} til bekreftelse` : forslag.length ? "Ingenting er klart til bekreftelse enn\xE5" : "Alt er i orden";
   const liste = forslag.length ? `<div class="kort">${forslag.map((f) => {
     const t = forslagTekst(f);
     return `<div class="forslagrad"><div class="forslagrad-tekst"><div class="forslagrad-tittel">${e(t.tittel)}</div><div class="dempet">${e(f.selskap)}.${f.frist ? ` Frist ${dato(f.frist)}.` : ""}</div></div>
@@ -731,6 +744,7 @@ function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null
   }).join("")}</tbody></table></div>`;
   return `${testbanner()}${enkelTopp(meg2)}<main class="innhold smal">
 <section><h1>${e(overskrift)}</h1>${liste}</section>
+${minSignering(signeringer)}
 ${(meg2.byra ?? []).map((b) => `<section class="banner"><div class="banner-tekst"><h2>${e(b.navn)}</h2><p>Du arbeider i byr\xE5et. Klientlisten viser alle klientene dere har fullmakt fra.</p></div><a class="knapp hvit" href="#/byra">\xC5pne klientlisten</a></section>`).join("")}
 <section><div class="seksjonstopp"><h2>Mine selskaper</h2>${selskaper.length > 1 ? '<a class="knapp sekundar" href="#/kart">Se konsernkartet</a>' : ""}</div>${selskaper.length ? tabell : tom}</section>
 ${leggTil2 ? `<section><div class="seksjonstopp"><h2>Legg til selskap</h2></div><div class="kort">
@@ -962,8 +976,13 @@ function kontaktFraSkjema(f) {
   return { person: f.person || null, navn: f.navn || null, epost: k.includes("@") ? k : null, mobil: k && !k.includes("@") ? k : null };
 }
 function invitasjonstekst(ny, lenke) {
-  const emne = `Invitasjon til ${ny.selskap} i Styrbord`;
-  const tekst2 = `Hei ${ny.navn.split(" ")[0]},
+  const emne = ny.dokument ? `Til signering: ${ny.dokument}` : `Invitasjon til ${ny.selskap} i Styrbord`;
+  const tekst2 = ny.dokument ? `Hei ${ny.navn.split(" ")[0]},
+
+${ny.fra} ber deg signere \xAB${ny.dokument}\xBB for ${ny.selskap}.
+
+\xC5pne lenken, logg inn med BankID og les dokumentet f\xF8r du signerer:
+${lenke}` : `Hei ${ny.navn.split(" ")[0]},
 
 ${ny.fra} inviterer deg til ${ny.selskap} i Styrbord, portalen der styret og eierne har protokoller, aksjeeierbok og frister samlet.
 
@@ -975,7 +994,7 @@ Lenken er personlig og gjelder til ${dato(ny.utloper)}. Ikke send den videre.`;
     emne,
     tekst: tekst2,
     epost: ny.epost ? `mailto:${encodeURIComponent(ny.epost)}?subject=${encodeURIComponent(emne)}&body=${encodeURIComponent(tekst2)}` : null,
-    sms: ny.mobil ? `sms:${String(ny.mobil).replace(/[^+0-9]/g, "")}?&body=${encodeURIComponent(`${ny.fra} inviterer deg til ${ny.selskap} i Styrbord. Logg inn med BankID for \xE5 bekrefte: ${lenke}`)}` : null
+    sms: ny.mobil ? `sms:${String(ny.mobil).replace(/[^+0-9]/g, "")}?&body=${encodeURIComponent(ny.dokument ? `${ny.fra} ber deg signere \xAB${ny.dokument}\xBB for ${ny.selskap}. Logg inn med BankID: ${lenke}` : `${ny.fra} inviterer deg til ${ny.selskap} i Styrbord. Logg inn med BankID for \xE5 bekrefte: ${lenke}`)}` : null
   };
 }
 function invitasjoner({ o, inv, ny, invFeil, lenke }) {
@@ -1146,7 +1165,12 @@ ${utkast("Utkast til protokoll", res.protokoll, lagreSkjema("gf-protokoll", res.
 </main>`;
 }
 var MOTEFANER = [["", "Ordin\xE6r generalforsamling"], ["eogf", "Ekstraordin\xE6r generalforsamling"], ["styre", "Styrem\xF8te"]];
-var motefaner = (o, valgt) => `<nav class="filter" aria-label="M\xF8tetype">${MOTEFANER.map(([id, navn]) => `<a class="filterknapp" href="#/selskap/${e(o.id)}/moter${id ? "/" + id : ""}"${id === valgt ? ' aria-current="page"' : ""}>${e(navn)}</a>`).join("")}</nav>`;
+var motefaner = (o, valgt) => {
+  const knapp = ([id, navn]) => `<a class="filterknapp" href="#/selskap/${e(o.id)}/moter${id ? "/" + id : ""}"${id === valgt ? ' aria-current="page"' : ""}>${e(navn)}</a>`;
+  return `<nav class="motegrupper" aria-label="M\xF8tetype">
+<div class="motegruppe"><div class="motegruppe-navn">Eierne \xB7 generalforsamlingen</div><div class="filter">${MOTEFANER.filter(([id]) => id !== "styre").map(knapp).join("")}</div><p class="dempet">Signerte protokoller blir synlige for alle aksjon\xE6rer.</p></div>
+<div class="motegruppe"><div class="motegruppe-navn">Styret</div><div class="filter">${MOTEFANER.filter(([id]) => id === "styre").map(knapp).join("")}</div><p class="dempet">Ses bare av styret og daglig leder.</p></div></nav>`;
+};
 var styremedlemmer = (o) => [...new Set((o.roller ?? []).filter((r) => r.type === "styreleder" || r.type === "styremedlem").map((r) => r.navn))];
 function moteGrunnlagFraSkjema(f, o, bok, idag2) {
   return {
@@ -1286,40 +1310,88 @@ var DOKSTATUS = { utkast: ["Utkast", "noytral"], til_signering: ["Til signering"
 var tid = (t) => t ? `${dato(String(t).slice(0, 10))} kl. ${new Date(t).toLocaleTimeString("nb-NO", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Oslo" }).replace(":", ".")}` : "";
 var signertAv = (d) => `${d.signatarer.filter((x) => x.signert_tid).length} av ${d.signatarer.length}`;
 var testmerke = '<p class="dempet">Testsignering. BankID er ikke koblet p\xE5, s\xE5 signaturen er en registrering i portalen og ikke en elektronisk signatur.</p>';
-function signering({ meg: meg2, o, liste: alle }) {
+var SIGNGRUPPER = [
+  ["Avtaler og andre dokumenter", (d) => d.organ === "avtale" || d.organ === "selskap" || !d.organ],
+  ["Styret", (d) => d.organ === "styre"],
+  ["Generalforsamlingen", (d) => d.organ === "generalforsamling" || d.organ === "ekstraordinaer_generalforsamling"]
+];
+var DOKSLAG = { avtale: "Avtale", arbeidsavtale: "Arbeidsavtale", dokument: "Annet dokument" };
+function nyttDokument(o, liste, ny = {}) {
+  if (!liste.kan_redigere) return "";
+  const v = (k) => e(ny.felt?.[k] ?? "");
+  return `<section><details class="kort"${ny.feil || ny.apen ? " open" : ""}><summary>Nytt dokument til signering</summary>
+<form class="skjema" data-skjema="nytt-dokument"><p class="morkdempet">For avtaler, arbeidsavtaler og andre dokumenter som ikke h\xF8rer til styret eller generalforsamlingen. Dokumentet ses bare av deg og dem som skal signere.</p>
+${ny.feil ? `<p class="varsel-feil" role="alert">${e(ny.feil)}</p>` : ""}
+<div class="feltrad"><label class="felt"><span>Tittel</span><input name="tittel" value="${v("tittel")}" required maxlength="160" autocomplete="off" placeholder="Arbeidsavtale, Kari Hansen"></label>
+<label class="felt smalt"><span>Slag</span><select name="slag">${Object.entries(DOKSLAG).map(([id, navn]) => `<option value="${id}"${ny.felt?.slag === id ? " selected" : ""}>${navn}</option>`).join("")}</select></label></div>
+<label class="felt"><span>Teksten som skal signeres</span><textarea name="innhold" rows="12" required placeholder="Lim inn hele teksten her.">${v("innhold")}</textarea></label>
+<p class="dempet">P\xE5 neste side velger du hvem som skal signere, ogs\xE5 personer uten rolle i selskapet. Teksten l\xE5ses n\xE5r dokumentet sendes.</p>
+<div><button class="knapp primar">Lagre og velg hvem som skal signere</button></div></form></details></section>`;
+}
+function signering({ meg: meg2, o, liste: alle, ny = {} }) {
   const liste = { ...alle, dokumenter: alle.dokumenter.filter((d) => d.status !== "arkivert") };
   const mine = liste.dokumenter.filter((d) => d.min_tur);
-  return `${testbanner()}${toppMeny(meg2, mitt(o), "Signering")}<main class="innhold">
-<div class="tittelrad"><div><h1>Signering</h1><p class="dempet">${e(o.navn)}. Dokumenter lages under M\xF8ter og protokoller eller Dokumenter.</p></div></div>
-${mine.length ? `<section><div class="kort tomt"><p><strong>${e(flertall(mine.length, "dokument venter", "dokumenter venter"))} p\xE5 din signatur.</strong></p>${mine.map((d) => `<p><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">${e(d.tittel)}</a></p>`).join("")}</div></section>` : ""}
-<section><h2>Dokumenter</h2>
-${liste.dokumenter.length ? `<div class="kort rull"><table class="t" style="min-width: 720px">
+  const tabell = (rader) => `<div class="kort rull"><table class="t" style="min-width: 720px">
 <thead><tr><th scope="col" style="width: 40%">Dokument</th><th scope="col" style="width: 20%">Status</th><th scope="col" style="width: 20%">Signert</th><th scope="col" style="width: 20%">Opprettet</th></tr></thead>
-<tbody>${liste.dokumenter.map((d) => `<tr><th scope="row"><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">${e(d.tittel)}</a></th><td>${chip(...DOKSTATUS[d.status])}</td><td>${d.signatarer.length ? e(signertAv(d)) : "\u2013"}</td><td>${e(dato(String(d.opprettet).slice(0, 10)))}</td></tr>`).join("")}</tbody></table></div>` : `<div class="kort tomt"><p>Ingen dokumenter enn\xE5.</p><p><a href="#/selskap/${e(o.id)}/moter">Lag protokoll for ordin\xE6r generalforsamling</a></p></div>`}
-</section></main>`;
+<tbody>${rader.map((d) => `<tr><th scope="row"><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">${e(d.tittel)}</a>${DOKSLAG[d.type] && d.type !== "dokument" ? `<div class="dempet normal">${DOKSLAG[d.type]}</div>` : ""}</th><td>${chip(...DOKSTATUS[d.status])}${d.inviterte?.length ? `<div class="dempet">Venter p\xE5 innlogging: ${e(d.inviterte.join(", "))}</div>` : ""}</td><td>${d.signatarer.length ? e(signertAv(d)) : "\u2013"}</td><td>${e(dato(String(d.opprettet).slice(0, 10)))}</td></tr>`).join("")}</tbody></table></div>`;
+  return `${testbanner()}${toppMeny(meg2, mitt(o), "Signering")}<main class="innhold">
+<div class="tittelrad"><div><h1>Signering</h1><p class="dempet">${e(o.navn)}. Alt som skal signeres, samlet: avtaler, styrets protokoller og generalforsamlingens.</p></div></div>
+${mine.length ? `<section><div class="kort tomt"><p><strong>${e(flertall(mine.length, "dokument venter", "dokumenter venter"))} p\xE5 din signatur.</strong></p>${mine.map((d) => `<p><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">${e(d.tittel)}</a></p>`).join("")}</div></section>` : ""}
+${nyttDokument(o, liste, ny)}
+${liste.dokumenter.length ? SIGNGRUPPER.map(([navn, f]) => {
+    const rader = liste.dokumenter.filter(f);
+    return rader.length ? `<section><h2>${navn}</h2>${tabell(rader)}</section>` : "";
+  }).join("") : `<section><div class="kort tomt"><p>Ingen dokumenter enn\xE5.</p><p class="dempet">Protokoller lages under <a href="#/selskap/${e(o.id)}/moter">M\xF8ter og protokoller</a>. Avtaler og andre dokumenter legger du inn over.</p></div></section>`}
+</main>`;
 }
-function signerDokument({ meg: meg2, o, d, liste, feil = null }) {
+function signeringslenker(lenker, base) {
+  if (!lenker?.length) return "";
+  return `<section><div class="kort invny" role="status"><h3>Send lenken til ${lenker.length === 1 ? "den som skal signere" : "dem som skal signere"}</h3>
+<p>Styrbord sender ikke e-post eller SMS selv enn\xE5. Send hver lenke fra din egen e-post eller telefon. De vises bare n\xE5.</p>
+${lenker.map((x) => {
+    const lenke = `${base}#/invitasjon/${x.kode}`, t = invitasjonstekst(x, lenke);
+    return `<div class="lenkerad"><p><strong>${e(x.navn)}</strong></p><p class="invknapper">${t.epost ? `<a class="knapp sekundar" href="${e(t.epost)}">\xC5pne e-post til ${e(x.epost)}</a>` : ""}${t.sms ? `<a class="knapp sekundar" href="${e(t.sms)}">\xC5pne SMS til ${e(x.mobil)}</a>` : ""}</p>
+<label class="felt"><span>Personlig lenke, gjelder til ${e(dato(x.utloper))}</span><input readonly value="${e(lenke)}" onfocus="this.select()"></label></div>`;
+  }).join("")}</div></section>`;
+}
+var signaturliste = (d, inviterte = []) => d.signatarer.length || inviterte.length ? `<section><h2>Signaturer</h2><div class="kort rull"><table class="t" style="min-width: 520px">
+<thead><tr><th scope="col" style="width: 50%">Navn</th><th scope="col" style="width: 50%">Status</th></tr></thead>
+<tbody>${d.signatarer.map((x) => `<tr><th scope="row">${e(x.navn)}</th><td>${x.signert_tid ? `Signert ${e(tid(x.signert_tid))}` : "Venter"}</td></tr>`).join("")}${inviterte.map((n) => `<tr><th scope="row">${e(n)}</th><td>Invitert, har ikke logget inn enn\xE5</td></tr>`).join("")}</tbody></table></div></section>` : "";
+var signerskjema = (meg2, d) => d.status === "til_signering" && d.min_tur && d.uendret ? `<section><form class="skjema kort" data-skjema="signer" data-dokument="${e(d.id)}" data-sha="${e(d.sha256)}" style="max-width: 640px"><fieldset><legend>Din signatur</legend>
+<label class="avkryss"><input type="checkbox" name="lest" value="ja" required><span>Jeg har lest dokumentet og signerer det som ${e(meg2.navn)}.</span></label>
+${testmerke}<div><button class="knapp primar">Signer</button></div></fieldset></form></section>` : "";
+function signerEnkel({ meg: meg2, d, feil = null }) {
+  return `${testbanner()}${enkelTopp(meg2)}<main class="innhold smal">
+<p><a href="#/selskaper">Til forsiden</a></p>
+<div class="tittelrad"><div><h1>${e(d.tittel)}</h1><p class="dempet">${e(d.selskap)} \xB7 ${chip(...DOKSTATUS[d.status])}${d.signert_tid ? ` \xB7 Ferdig signert ${e(tid(d.signert_tid))}` : ""}</p></div></div>
+${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
+${d.uendret ? "" : `<p class="alvor" role="alert">Teksten er endret etter at dokumentet ble sendt til signering. Det kan ikke signeres.</p>`}
+${d.status === "til_signering" && !d.min_tur ? `<p class="varsel-info" role="status">Du har signert. Dokumentet er ferdig n\xE5r alle har signert.</p>` : ""}
+<section><pre class="protokoll kort" tabindex="0" aria-label="Dokumentets tekst">${e(d.innhold)}</pre>
+<p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av teksten (SHA-256): ${e(d.sha256)}</p></section>
+${signerskjema(meg2, d)}${signaturliste(d, d.inviterte)}</main>`;
+}
+function signerDokument({ meg: meg2, o, d, liste, feil = null, lenker = null, base = "" }) {
   const ingenSignert = d.signatarer.every((x) => !x.signert_tid);
+  const inviterte = liste.dokumenter.find((x) => x.id === d.id)?.inviterte ?? [];
   return `${testbanner()}${toppMeny(meg2, mitt(o), "Signering")}<main class="innhold">
 <p><a href="#/selskap/${e(o.id)}/signering">Alle dokumenter</a></p>
 <div class="tittelrad"><div><h1>${e(d.tittel)}</h1><p class="dempet">${e(o.navn)} \xB7 ${chip(...DOKSTATUS[d.status])}${d.signert_tid ? ` \xB7 Ferdig signert ${e(tid(d.signert_tid))}` : ""}</p></div></div>
 ${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
-${d.uendret ? "" : `<p class="alvor" role="alert">Teksten er endret etter at dokumentet ble sendt til signering. Det kan ikke signeres.</p>`}
+${signeringslenker(lenker, base)}${d.uendret ? "" : `<p class="alvor" role="alert">Teksten er endret etter at dokumentet ble sendt til signering. Det kan ikke signeres.</p>`}
 ${d.fil ? `<section><div class="kort filkort"><p><strong>${e(d.fil.filnavn)}</strong> \xB7 ${e(kb(d.fil.storrelse))}</p>
 <p class="morkdempet">Lastet opp ${e(tid(d.fil.lastet_opp))}${d.fil.lastet_opp_av ? ` av ${e(d.fil.lastet_opp_av)}` : ""}. Dokumentet er signert utenfor portalen, og portalen har ikke kontrollert signaturene.</p>
 <div><button type="button" class="knapp primar" data-apne-fil="${e(d.id)}">\xC5pne filen</button></div></div>
 <p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av filen (SHA-256): ${e(d.sha256)}</p>
 ${d.kan_fjerne ? `<p><button type="button" class="lenkeknapp" data-fjern-opplastet="${e(d.id)}">Fjern dokumentet fra arkivet</button></p>` : ""}</section>` : `<section><pre class="protokoll kort" tabindex="0" aria-label="Dokumentets tekst">${e(d.innhold)}</pre>
 <p class="dempet fot" style="overflow-wrap: anywhere">Fingeravtrykk av teksten (SHA-256): ${e(d.sha256)}</p></section>`}
-${d.signatarer.length ? `<section><h2>Signaturer</h2><div class="kort rull"><table class="t" style="min-width: 520px">
-<thead><tr><th scope="col" style="width: 50%">Navn</th><th scope="col" style="width: 50%">Status</th></tr></thead>
-<tbody>${d.signatarer.map((x) => `<tr><th scope="row">${e(x.navn)}</th><td>${x.signert_tid ? `Signert ${e(tid(x.signert_tid))}` : "Venter"}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
-${d.status === "til_signering" && d.min_tur && d.uendret ? `<section><form class="skjema kort" data-skjema="signer" data-dokument="${e(d.id)}" data-sha="${e(d.sha256)}" style="max-width: 640px"><fieldset><legend>Din signatur</legend>
-<label class="avkryss"><input type="checkbox" name="lest" value="ja" required><span>Jeg har lest dokumentet og signerer det som ${e(meg2.navn)}.</span></label>
-${testmerke}<div><button class="knapp primar">Signer</button></div></fieldset></form></section>` : ""}
+${signaturliste(d, inviterte)}
+${signerskjema(meg2, d)}
 ${d.status === "utkast" && d.kan_redigere ? `<section><form class="skjema kort" data-skjema="send-signering" data-dokument="${e(d.id)}" style="max-width: 640px"><fieldset><legend>Hvem skal signere?</legend>
 ${liste.kan_signere.map((x) => `<label class="avkryss"><input type="checkbox" name="person" value="${e(x.person_id)}"${foreslatt(d, x) ? " checked" : ""}><span>${e(x.navn)}, ${e((ROLLE[x.rolle] ?? x.rolle).toLowerCase())}</span></label>`).join("")}
-<p class="dempet">${liste.kan_signere.some((x) => foreslatt(d, x)) ? "Portalen har krysset av dem som st\xE5r med signaturlinje i dokumentet. Rett hvis det ikke stemmer. " : ""}Bare personer med rolle i selskapet kan signere. N\xE5r dokumentet er sendt, kan teksten ikke endres.</p>
+<p class="dempet">${liste.kan_signere.some((x) => foreslatt(d, x)) ? "Portalen har krysset av dem som st\xE5r med signaturlinje i dokumentet. Rett hvis det ikke stemmer. " : ""}N\xE5r dokumentet er sendt, kan teksten ikke endres.</p>
+<h3>Andre som skal signere</h3><p class="dempet">For ansatte, motparter og andre uten rolle i selskapet. De f\xE5r en personlig lenke, logger inn med BankID og ser bare dette dokumentet. Navnet m\xE5 v\xE6re som i BankID.</p>
+${[1, 2, 3].map((n) => `<div class="feltrad"><label class="felt"><span>Fullt navn${n > 1 ? ` (${n})` : ""}</span><input name="andre_navn" autocomplete="off"></label><label class="felt"><span>E-post eller mobilnummer</span><input name="andre_kontakt" autocomplete="off"></label></div>`).join("")}
 <div><button class="knapp primar">Send til signering</button></div></fieldset></form>
 <p><button type="button" class="lenkeknapp" data-slett-utkast="${e(d.id)}">Slett utkastet</button></p></section>` : ""}
 ${d.status === "til_signering" && d.kan_redigere && ingenSignert ? `<p><button type="button" class="lenkeknapp" data-trekk-signering="${e(d.id)}">Trekk dokumentet tilbake til utkast</button></p>` : ""}
@@ -3385,6 +3457,334 @@ end $$;
 // supabase/migrations/0020_styremoter.sql
 var styremoter_default = "-- Styrbord: m\xF8tekalender for styret (styrem\xF8ter og generalforsamling), og innspill til \xABEventuelt\xBB\n-- fra styremedlemmene helt fram til styrem\xF8tet starter.\n-- Bare styret og daglig leder ser m\xF8tene og innspillene. Regnskapsbyr\xE5 og aksjon\xE6rer gj\xF8r det ikke.\n\ncreate table styremote (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  slag text not null default 'styremote' check (slag in ('styremote', 'generalforsamling')),\n  dato date not null,\n  klokkeslett text not null check (klokkeslett ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),\n  tid timestamptz not null,                   -- m\xF8testart, norsk tid\n  sted text,\n  status text not null default 'planlagt' check (status in ('planlagt', 'avlyst')),\n  opprettet_av uuid not null references person,\n  opprettet timestamptz not null default now()\n);\ncreate index on styremote (selskap_id, tid);\n\ncreate table moteinnspill (\n  id uuid primary key default gen_random_uuid(),\n  mote_id uuid not null references styremote on delete cascade,\n  person_id uuid not null references person,\n  tekst text not null check (length(tekst) between 1 and 1000),\n  opprettet timestamptz not null default now()\n);\ncreate index on moteinnspill (mote_id);\n\n-- Radniv\xE5sikkerhet uten regler: tabellene n\xE5s bare gjennom funksjonene under.\nalter table styremote enable row level security;\nalter table moteinnspill enable row level security;\nrevoke all on styremote, moteinnspill from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on styremote, moteinnspill from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on styremote, moteinnspill from authenticated; end if;\nend $$;\n\ncreate function motestart(p_dato date, p_klokkeslett text) returns timestamptz\nlanguage sql stable as $$ select (p_dato + p_klokkeslett::time) at time zone 'Europe/Oslo' $$;\n\n-- Styreleder eller daglig leder setter opp m\xF8tet.\ncreate function planlegg_styremote(p_selskap uuid, p_dato date, p_klokkeslett text, p_sted text, p_slag text default 'styremote') returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_kl text := replace(btrim(coalesce(p_klokkeslett, '')), '.', ':'); v_sted text := nullif(btrim(regexp_replace(coalesce(p_sted, ''), '\\s+', ' ', 'g')), ''); v_id uuid;\nbegin\n  if min_person_id() is null or not er_admin(p_selskap) then raise exception 'Bare styreleder og daglig leder kan sette opp m\xF8ter'; end if;\n  if coalesce(p_slag, '') not in ('styremote', 'generalforsamling') then raise exception 'Ukjent m\xF8teslag'; end if;\n  if (select count(*) from styremote where selskap_id = p_selskap and status = 'planlagt' and tid > now()) >= 40 then raise exception 'Selskapet har for mange planlagte m\xF8ter'; end if;\n  if p_dato is null then raise exception 'Velg m\xF8tedato'; end if;\n  if v_kl ~ '^[0-9]:' then v_kl := '0' || v_kl; end if;\n  if v_kl !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then raise exception 'Skriv klokkeslett som 10.00'; end if;\n  if motestart(p_dato, v_kl) <= now() then raise exception 'M\xF8tet m\xE5 v\xE6re fram i tid'; end if;\n  if length(coalesce(v_sted, '')) > 200 then raise exception 'M\xF8testedet er for langt'; end if;\n  insert into styremote (selskap_id, slag, dato, klokkeslett, tid, sted, opprettet_av)\n  values (p_selskap, p_slag, p_dato, v_kl, motestart(p_dato, v_kl), v_sted, min_person_id()) returning id into v_id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (p_selskap, min_person_id(), 'styremote_planlagt', jsonb_build_object('mote', v_id, 'slag', p_slag, 'dato', p_dato));\n  return v_id;\nend $$;\n\ncreate function avlys_styremote(p_mote uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare m styremote;\nbegin\n  select * into m from styremote where id = p_mote for update;\n  if m.id is null or min_person_id() is null or not er_admin(m.selskap_id) then raise exception 'Bare styreleder og daglig leder kan avlyse m\xF8ter'; end if;\n  if m.status <> 'planlagt' or m.tid <= now() then raise exception 'M\xF8tet kan ikke avlyses'; end if;\n  update styremote set status = 'avlyst' where id = m.id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (m.selskap_id, min_person_id(), 'styremote_avlyst', jsonb_build_object('mote', m.id));\nend $$;\n\n-- Innspill til \xABEventuelt\xBB. \xC5pent for styret og daglig leder til m\xF8tet starter.\ncreate function legg_inn_innspill(p_mote uuid, p_tekst text) returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare m styremote; v_tekst text := btrim(regexp_replace(coalesce(p_tekst, ''), '\\s+', ' ', 'g')); v_id uuid;\nbegin\n  select * into m from styremote where id = p_mote;\n  if m.id is null or min_person_id() is null or not i_styret(m.selskap_id) then raise exception 'Bare styret kan melde saker til styrem\xF8tet'; end if;\n  if m.slag <> 'styremote' then raise exception 'Saker til Eventuelt meldes bare til styrem\xF8ter'; end if;\n  if m.status <> 'planlagt' then raise exception 'M\xF8tet er avlyst'; end if;\n  if m.tid <= now() then raise exception 'M\xF8tet har startet. Innspill kan ikke meldes inn lenger.'; end if;\n  if v_tekst = '' then raise exception 'Skriv hva saken gjelder'; end if;\n  if length(v_tekst) > 1000 then raise exception 'Innspillet er for langt (h\xF8yst 1000 tegn)'; end if;\n  if (select count(*) from moteinnspill where mote_id = m.id) >= 50 then raise exception 'M\xF8tet har for mange innspill'; end if;\n  insert into moteinnspill (mote_id, person_id, tekst) values (m.id, min_person_id(), v_tekst) returning id into v_id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (m.selskap_id, min_person_id(), 'moteinnspill_meldt', jsonb_build_object('mote', m.id, 'innspill', v_id));\n  return v_id;\nend $$;\n\n-- Den som meldte saken, kan trekke den til m\xF8tet starter.\ncreate function trekk_innspill(p_innspill uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare i moteinnspill; m styremote;\nbegin\n  select * into i from moteinnspill where id = p_innspill;\n  select * into m from styremote where id = i.mote_id;\n  if i.id is null or min_person_id() is null or i.person_id <> min_person_id() or not i_styret(m.selskap_id) then raise exception 'Du kan bare trekke dine egne innspill'; end if;\n  if m.tid <= now() then raise exception 'M\xF8tet har startet. Innspillet kan ikke trekkes.'; end if;\n  delete from moteinnspill where id = i.id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (m.selskap_id, min_person_id(), 'moteinnspill_trukket', jsonb_build_object('mote', m.id, 'innspill', i.id));\nend $$;\n\n-- M\xF8tene fra og med 1. januar i \xE5r, med innspillene, og hvor mange eiere selskapet har (styrer forslaget til \xE5rsplan).\ncreate function selskap_styremoter(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when min_person_id() is null or not i_styret(p_selskap) then null else jsonb_build_object(\n    'kan_planlegge', er_admin(p_selskap),\n    'antall_eiere', (select count(distinct a.id) from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null where a.selskap_id = p_selskap),\n    'moter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', m.id, 'slag', m.slag, 'dato', m.dato, 'klokkeslett', m.klokkeslett, 'sted', m.sted, 'status', m.status,\n        'kommende', m.tid > now(), 'apent', m.slag = 'styremote' and m.tid > now(), 'kan_avlyses', m.tid > now(),\n        'innspill', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, 'tekst', i.tekst, 'fra', pe.navn, 'opprettet', i.opprettet,\n              'mitt', i.person_id = min_person_id()) order by i.opprettet)\n            from moteinnspill i join person pe on pe.id = i.person_id where i.mote_id = m.id), '[]')) order by m.tid)\n      from styremote m where m.selskap_id = p_selskap and m.status = 'planlagt' and m.dato >= date_trunc('year', current_date)::date), '[]')) end\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['planlegg_styremote(uuid, date, text, text, text)', 'avlys_styremote(uuid)', 'legg_inn_innspill(uuid, text)',\n                           'trekk_innspill(uuid)', 'selskap_styremoter(uuid)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
 
+// supabase/migrations/0021_enkel_signering.sql
+var enkel_signering_default = `-- Styrbord: enkel signering for alle i og rundt selskapet.
+-- Daglig leder eller styreleder kan sende et dokument (avtale, arbeidsavtale eller annet) til signering hos personer
+-- uten rolle i selskapet. De f\xE5r en personlig lenke, logger inn med BankID og ser bare dette ene dokumentet.
+-- Alle f\xE5r en samlet liste over det som venter p\xE5 deres signatur, p\xE5 tvers av selskaper.
+
+alter table signatar add column ekstern boolean not null default false;   -- bedt om \xE5 signere uten rolle i selskapet
+alter table invitasjon add column dokument_id uuid references dokument on delete cascade;
+alter table invitasjon drop constraint invitasjon_grunnlag_check;
+alter table invitasjon add constraint invitasjon_grunnlag_check check (grunnlag in ('rolle', 'aksjonaer', 'annet', 'signatar'));
+alter table invitasjon add constraint invitasjon_signatar_dokument check ((grunnlag = 'signatar') = (dokument_id is not null));
+create index on invitasjon (dokument_id) where dokument_id is not null;
+
+-- Inviterte som enn\xE5 ikke har logget inn og blitt signatarer. Bare for den som kan se dokumentet.
+create function invitasjon_venter(p_dokument uuid) returns table (navn text)
+language sql stable security definer set search_path = public as $$
+  select i.navn from invitasjon i join dokument d on d.id = i.dokument_id
+   where i.dokument_id = p_dokument and i.brukt_tid is null and i.trukket_tid is null and kan_se_dokument(d)
+$$;
+
+-- Dokumentet er ferdig signert n\xE5r alle signatarer har signert og ingen inviterte gjenst\xE5r.
+create function fullfor_hvis_ferdig(p_dokument uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare d dokument; v_igjen int;
+begin
+  select * into d from dokument where id = p_dokument for update;
+  if d.status <> 'til_signering' then return d.status::text; end if;
+  select (select count(*) from signatar s where s.dokument_id = p_dokument
+            and not exists (select 1 from signatur g where g.dokument_id = s.dokument_id and g.person_id = s.person_id))
+       + (select count(*) from invitasjon i where i.dokument_id = p_dokument and i.brukt_tid is null and i.trukket_tid is null)
+    into v_igjen;
+  if v_igjen = 0 and exists (select 1 from signatur where dokument_id = p_dokument) then
+    update dokument set status = 'signert', signert_tid = now() where id = p_dokument;
+    insert into logg (selskap_id, handling, detaljer) values (d.selskap_id, 'dokument_ferdig_signert', jsonb_build_object('dokument', p_dokument));
+    return 'signert';
+  end if;
+  return 'til_signering';
+end $$;
+
+create or replace function signer_dokument(p_dokument uuid, p_sha256 text) returns text
+language plpgsql security definer set search_path = public as $$
+declare d dokument; v_meg uuid := min_person_id(); v_igjen int;
+begin
+  select * into d from dokument where id = p_dokument for update;
+  if d.id is null or v_meg is null or not exists (select 1 from signatar where dokument_id = p_dokument and person_id = v_meg) then
+    raise exception 'Du er ikke bedt om \xE5 signere dette dokumentet';
+  end if;
+  if d.status <> 'til_signering' then raise exception 'Dokumentet er ikke til signering'; end if;
+  -- Den som er bedt om \xE5 signere uten \xE5 ha rolle i selskapet (ansatt, motpart), trenger ingen rolle.
+  if not (select ekstern from signatar where dokument_id = p_dokument and person_id = v_meg)
+     and not exists (select 1 from rolle r where r.selskap_id = d.selskap_id and r.person_id = v_meg and r.gyldig_til is null) then
+    raise exception 'Du har ikke lenger en rolle i selskapet';
+  end if;
+  if d.innhold_sha256 is distinct from fingeravtrykk(d.innhold) or p_sha256 is distinct from d.innhold_sha256 then
+    raise exception 'Teksten stemmer ikke med det som ble sendt til signering';
+  end if;
+  if exists (select 1 from signatur where dokument_id = p_dokument and person_id = v_meg) then raise exception 'Du har allerede signert'; end if;
+  insert into signatur (dokument_id, person_id, metode) values (p_dokument, v_meg, 'test');
+  insert into logg (selskap_id, person_id, handling, detaljer) values (d.selskap_id, v_meg, 'dokument_signert', jsonb_build_object('dokument', p_dokument, 'sha256', d.innhold_sha256, 'metode', 'test'));
+  return fullfor_hvis_ferdig(p_dokument);
+end $$;
+
+create or replace function trekk_signering(p_dokument uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare d dokument;
+begin
+  select * into d from dokument where id = p_dokument for update;
+  if d.id is null or min_person_id() is null or not kan_redigere(d.selskap_id) or not kan_se_dokument(d) then raise exception 'Du har ikke myndighet til \xE5 trekke dokumentet'; end if;
+  if d.status <> 'til_signering' then raise exception 'Dokumentet er ikke til signering'; end if;
+  if exists (select 1 from signatur where dokument_id = p_dokument) then raise exception 'Noen har allerede signert. Dokumentet kan ikke trekkes'; end if;
+  delete from signatar where dokument_id = p_dokument;
+  update invitasjon set trukket_tid = now() where dokument_id = p_dokument and brukt_tid is null and trukket_tid is null;
+  update dokument set status = 'utkast', innhold_sha256 = null, sendt_tid = null where id = p_dokument;
+  insert into logg (selskap_id, person_id, handling, detaljer) values (d.selskap_id, min_person_id(), 'signering_trukket', jsonb_build_object('dokument', p_dokument));
+end $$;
+
+-- Send til signering, ogs\xE5 til personer uten rolle i selskapet.
+-- p_andre: [{"navn": "...", "epost": "...", "mobil": "..."}]. Bare styreleder og daglig leder kan be andre om \xE5 signere.
+-- Gir tilbake \xE9n personlig lenkekode per invitert, \xE9n gang.
+create function send_til_signering_med_andre(p_dokument uuid, p_personer uuid[], p_andre jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  d dokument; v_uten int; a jsonb; v_navn text; v_epost text; v_mobil text; v_kode text; v_id uuid; v_ut jsonb := '[]';
+  v_personer uuid[] := coalesce(p_personer, '{}'); v_andre jsonb := coalesce(p_andre, '[]');
+begin
+  -- Noen klienter sender listen som en JSON-tekst. Da pakkes den ut.
+  if jsonb_typeof(v_andre) = 'string' then v_andre := (v_andre #>> '{}')::jsonb; end if;
+  select * into d from dokument where id = p_dokument for update;
+  if d.id is null or min_person_id() is null or not kan_redigere(d.selskap_id) or not kan_se_dokument(d) then raise exception 'Du har ikke myndighet til \xE5 sende dokumentet til signering'; end if;
+  if d.status <> 'utkast' then raise exception 'Dokumentet er allerede sendt til signering'; end if;
+  if jsonb_typeof(v_andre) <> 'array' or jsonb_array_length(v_andre) > 10 then raise exception 'H\xF8yst ti personer utenfor selskapet kan inviteres om gangen'; end if;
+  if cardinality(v_personer) = 0 and jsonb_array_length(v_andre) = 0 then raise exception 'Velg minst \xE9n som skal signere'; end if;
+  if jsonb_array_length(v_andre) > 0 and not er_admin(d.selskap_id) then raise exception 'Bare styreleder og daglig leder kan be personer uten rolle i selskapet om \xE5 signere'; end if;
+  select count(*) into v_uten from unnest(v_personer) x
+   where not exists (select 1 from rolle r where r.selskap_id = d.selskap_id and r.person_id = x and r.gyldig_til is null);
+  if v_uten > 0 then raise exception 'Personene du krysser av, m\xE5 ha en rolle i selskapet. Andre inviteres med navn og e-post eller mobil.'; end if;
+  insert into signatar (dokument_id, person_id) select distinct p_dokument, x from unnest(v_personer) x;
+  update dokument set status = 'til_signering', innhold_sha256 = fingeravtrykk(innhold), sendt_tid = now() where id = p_dokument;
+  for a in select * from jsonb_array_elements(v_andre) loop
+    v_navn := nullif(btrim(regexp_replace(coalesce(a->>'navn', ''), '\\s+', ' ', 'g')), '');
+    v_epost := nullif(lower(btrim(coalesce(a->>'epost', ''))), '');
+    v_mobil := nullif(regexp_replace(coalesce(a->>'mobil', ''), '[\\s()-]', '', 'g'), '');
+    if v_navn is null or length(v_navn) > 120 or v_navn ~ '[<>]' then raise exception 'Skriv fullt navn p\xE5 den som skal signere'; end if;
+    if v_epost is null and v_mobil is null then raise exception 'Legg inn e-postadresse eller mobilnummer for %', v_navn; end if;
+    if v_epost is not null and (v_epost !~ '^[^@\\s<>"'',;]+@[^@\\s<>"'',;]+\\.[a-z0-9-]{2,}$' or length(v_epost) > 200) then raise exception 'E-postadressen til % er ikke gyldig', v_navn; end if;
+    if v_mobil is not null and v_mobil !~ '^\\+?[0-9]{8,15}$' then raise exception 'Mobilnummeret til % er ikke gyldig', v_navn; end if;
+    v_kode := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+    insert into invitasjon (selskap_id, dokument_id, navn, grunnlag, epost, mobil, kode_sha256, invitert_av, utloper)
+    values (d.selskap_id, p_dokument, v_navn, 'signatar', v_epost, v_mobil, encode(sha256(convert_to(v_kode, 'UTF8')), 'hex'), min_person_id(), now() + interval '14 days')
+    returning id into v_id;
+    v_ut := v_ut || jsonb_build_object('id', v_id, 'kode', v_kode, 'navn', v_navn, 'epost', v_epost, 'mobil', v_mobil, 'dokument', d.tittel,
+      'selskap', (select navn from selskap where id = d.selskap_id), 'fra', (select navn from person where id = min_person_id()),
+      'utloper', (now() + interval '14 days')::date);
+  end loop;
+  insert into logg (selskap_id, person_id, handling, detaljer)
+  values (d.selskap_id, min_person_id(), 'sendt_til_signering', jsonb_build_object('dokument', p_dokument, 'signatarer', to_jsonb(v_personer),
+          'inviterte', jsonb_array_length(v_andre), 'sha256', fingeravtrykk(d.innhold)));
+  return v_ut;
+end $$;
+
+-- Invitasjoner til \xE5 signere h\xF8rer til dokumentet, ikke til listen under Personer og tilgang.
+create or replace function inviter(p_selskap uuid, p_person uuid, p_navn text, p_epost text, p_mobil text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_navn text; v_grunnlag text; v_id uuid; v_kode text;
+  v_epost text := nullif(lower(btrim(coalesce(p_epost, ''))), '');
+  v_mobil text := nullif(regexp_replace(coalesce(p_mobil, ''), '[\\s()-]', '', 'g'), '');
+  f record;
+begin
+  if min_person_id() is null or not kan_invitere(p_selskap) then raise exception 'Du kan ikke invitere til dette selskapet'; end if;
+  if v_epost is null and v_mobil is null then raise exception 'Legg inn e-postadresse eller mobilnummer'; end if;
+  if v_epost is not null and (v_epost !~ '^[^@\\s<>"'',;]+@[^@\\s<>"'',;]+\\.[a-z0-9-]{2,}$' or length(v_epost) > 200) then raise exception 'E-postadressen er ikke gyldig'; end if;
+  if v_mobil is not null and v_mobil !~ '^\\+?[0-9]{8,15}$' then raise exception 'Mobilnummeret er ikke gyldig'; end if;
+  if p_person is not null then
+    select * into f from invitasjonsforslag(p_selskap) x where x.person_id = p_person;
+    if f.person_id is null then raise exception 'Personen har ikke rolle i selskapet og st\xE5r ikke i aksjeeierboken'; end if;
+    if f.innlogget then raise exception '% har allerede logget inn og trenger ingen invitasjon', f.navn; end if;
+    v_navn := f.navn;
+    v_grunnlag := case when f.grunnlag = array['aksjonaer'] then 'aksjonaer' else 'rolle' end;
+  else
+    if not er_admin(p_selskap) then raise exception 'Bare styreleder og daglig leder kan invitere personer uten rolle eller aksjer i selskapet'; end if;
+    v_navn := nullif(btrim(regexp_replace(coalesce(p_navn, ''), '\\s+', ' ', 'g')), '');
+    if v_navn is null or length(v_navn) > 120 or v_navn ~ '[<>]' then raise exception 'Skriv fullt navn p\xE5 den som inviteres'; end if;
+    v_grunnlag := 'annet';
+  end if;
+  if (select count(*) from invitasjon where selskap_id = p_selskap and brukt_tid is null and trukket_tid is null and utloper > now()) >= 50 then
+    raise exception 'Selskapet har for mange \xE5pne invitasjoner. Trekk noen f\xF8r du lager flere.';
+  end if;
+  -- En ny invitasjon til samme person erstatter den gamle.
+  update invitasjon set trukket_tid = now()
+   where selskap_id = p_selskap and brukt_tid is null and trukket_tid is null and grunnlag <> 'signatar'
+     and ((p_person is not null and person_id = p_person) or (p_person is null and person_id is null and lower(navn) = lower(v_navn)));
+  v_kode := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  insert into invitasjon (selskap_id, person_id, navn, grunnlag, epost, mobil, kode_sha256, invitert_av, utloper)
+  values (p_selskap, p_person, v_navn, v_grunnlag, v_epost, v_mobil, encode(sha256(convert_to(v_kode, 'UTF8')), 'hex'), min_person_id(), now() + interval '14 days')
+  returning id into v_id;
+  insert into logg (selskap_id, person_id, handling, detaljer)
+  values (p_selskap, min_person_id(), 'invitasjon_laget', jsonb_build_object('invitasjon', v_id, 'grunnlag', v_grunnlag,
+          'kanal', case when v_epost is not null and v_mobil is not null then 'e-post og mobil' when v_epost is not null then 'e-post' else 'mobil' end));
+  return jsonb_build_object('id', v_id, 'kode', v_kode, 'navn', v_navn, 'epost', v_epost, 'mobil', v_mobil,
+    'selskap', (select navn from selskap where id = p_selskap), 'fra', (select navn from person where id = min_person_id()),
+    'utloper', (now() + interval '14 days')::date);
+end $$;
+
+create or replace function selskap_invitasjoner(p_selskap uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not kan_invitere(p_selskap) then jsonb_build_object('kan_invitere', false) else jsonb_build_object(
+    'kan_invitere', true,
+    'kan_invitere_andre', er_admin(p_selskap),
+    'forslag', coalesce((select jsonb_agg(jsonb_build_object('person_id', f.person_id, 'navn', f.navn, 'grunnlag', f.grunnlag, 'innlogget', f.innlogget,
+        'invitert', exists (select 1 from invitasjon i where i.selskap_id = p_selskap and i.person_id = f.person_id
+                            and i.brukt_tid is null and i.trukket_tid is null and i.utloper > now())) order by f.innlogget, f.navn)
+      from invitasjonsforslag(p_selskap) f), '[]'),
+    'selskapseiere', coalesce((select jsonb_agg(jsonb_build_object('navn', a.navn, 'orgnr', a.eier_orgnr,
+        'i_portalen', exists (select 1 from selskap h where h.orgnr = a.eier_orgnr)) order by a.navn)
+      from aksjonaer a where a.selskap_id = p_selskap and a.eier_orgnr is not null
+        and exists (select 1 from aksjepost p where p.aksjonaer_id = a.id and p.avhendet is null)), '[]'),
+    'invitasjoner', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, 'navn', i.navn, 'grunnlag', i.grunnlag,
+        'epost', case when i.invitert_av = min_person_id() or er_admin(p_selskap) then i.epost end,
+        'mobil', case when i.invitert_av = min_person_id() or er_admin(p_selskap) then i.mobil end,
+        'kanal', case when i.epost is not null and i.mobil is not null then 'e-post og mobil' when i.epost is not null then 'e-post' else 'mobil' end,
+        'invitert_av', (select navn from person where id = i.invitert_av), 'opprettet', i.opprettet, 'utloper', i.utloper,
+        'kan_trekke', i.brukt_tid is null and i.trukket_tid is null and (i.invitert_av = min_person_id() or er_admin(p_selskap)),
+        'status', case when i.brukt_tid is not null then 'godtatt' when i.trukket_tid is not null then 'trukket'
+                       when i.utloper <= now() then 'utlopt' else 'venter' end) order by i.opprettet desc)
+      from invitasjon i where i.selskap_id = p_selskap and i.grunnlag <> 'signatar'), '[]')) end
+$$;
+
+create or replace function trekk_invitasjon(p_invitasjon uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare i invitasjon;
+begin
+  select * into i from invitasjon where id = p_invitasjon for update;
+  if i.id is null or min_person_id() is null or not (i.invitert_av = min_person_id() or er_admin(i.selskap_id)) then raise exception 'Du kan ikke trekke denne invitasjonen'; end if;
+  if i.brukt_tid is not null then raise exception 'Invitasjonen er allerede godtatt'; end if;
+  if i.trukket_tid is null then
+    update invitasjon set trukket_tid = now() where id = i.id;
+    insert into logg (selskap_id, person_id, handling, detaljer) values (i.selskap_id, min_person_id(), 'invitasjon_trukket', jsonb_build_object('invitasjon', i.id));
+    if i.dokument_id is not null then perform fullfor_hvis_ferdig(i.dokument_id); end if;
+  end if;
+end $$;
+
+create or replace function godta_invitasjon(p_kode text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  i invitasjon; meg uuid := min_person_id(); pe person;
+  m jsonb := nullif(current_setting('request.jwt.claims', true), '')::jsonb -> 'app_metadata';
+  v_ugyldig constant text := 'Invitasjonen er ikke gyldig lenger. Be om en ny.';
+  v_annen constant text := 'Invitasjonen gjelder en annen person enn den som er logget inn';
+begin
+  if auth.uid() is null then raise exception 'Du m\xE5 v\xE6re innlogget'; end if;
+  select * into i from invitasjon where kode_sha256 = encode(sha256(convert_to(coalesce(p_kode, ''), 'UTF8')), 'hex') for update;
+  if i.id is null or i.trukket_tid is not null then raise exception '%', v_ugyldig; end if;
+  if i.brukt_tid is not null then
+    if meg is not null and i.brukt_av = meg then return jsonb_strip_nulls(jsonb_build_object('selskap_id', i.selskap_id, 'selskap', (select navn from selskap where id = i.selskap_id), 'dokument_id', i.dokument_id)); end if;
+    raise exception '%', v_ugyldig;
+  end if;
+  if i.utloper <= now() then raise exception '%', v_ugyldig; end if;
+
+  -- F\xF8rste innlogging: personen opprettes eller kobles ut fra navn og f\xF8dselsdato som BankID har bekreftet.
+  if meg is null then
+    if m is null or coalesce(m->>'navn', '') = '' or coalesce(m->>'fodselsdato', '') !~ '^\\d{4}-\\d{2}-\\d{2}$' then raise exception 'Portalen fikk ikke navn og f\xF8dselsdato fra BankID'; end if;
+    if m->>'miljo' is distinct from 'produksjon' and not coalesce(m->>'test_id', '') = any (
+         string_to_array(replace((select verdi from privat.innstilling where navn = 'tillatte_test_id'), ' ', ''), ',')) then
+      raise exception 'Denne testinnloggingen er ikke godkjent enn\xE5';
+    end if;
+    if lower(btrim(m->>'navn')) <> lower(btrim(i.navn)) then raise exception '%', v_annen; end if;
+    meg := knytt_innlogget(auth.uid(), m->>'navn', (m->>'fodselsdato')::date);
+  end if;
+  select * into pe from person where id = meg;
+  if lower(btrim(pe.navn)) <> lower(btrim(i.navn)) then raise exception '%', v_annen; end if;
+
+  -- Invitasjonen gjelder \xE9n bestemt person i registeret eller aksjeeierboken. Samme navn med annen f\xF8dselsdato er en annen person.
+  if i.person_id is not null and i.person_id <> meg then raise exception '%', v_annen; end if;
+
+  if i.grunnlag = 'annet' then
+    -- Lesetilgang gitt av styreleder eller daglig leder. Den som inviterte, m\xE5 fortsatt ha myndigheten.
+    if not exists (select 1 from rolle where selskap_id = i.selskap_id and person_id = i.invitert_av and gyldig_til is null and type in ('styreleder', 'daglig_leder')) then
+      raise exception '%', v_ugyldig;
+    end if;
+    insert into tilgang (selskap_id, person_id, niva, grunnlag, status, godkjent_av, godkjent_tid)
+    values (i.selskap_id, meg, 'leser', 'invitasjon', 'aktiv', i.invitert_av, now())
+    on conflict (selskap_id, person_id) do update set status = 'aktiv', godkjent_av = excluded.godkjent_av, godkjent_tid = now()
+      where tilgang.status <> 'aktiv';
+  end if;
+
+  if i.grunnlag = 'signatar' then
+    -- Bedt om \xE5 signere ett dokument. Gir ingen tilgang til selskapet, bare til dette dokumentet.
+    if not exists (select 1 from rolle where selskap_id = i.selskap_id and person_id = i.invitert_av and gyldig_til is null and type in ('styreleder', 'daglig_leder'))
+       or not exists (select 1 from dokument where id = i.dokument_id and status = 'til_signering') then
+      raise exception '%', v_ugyldig;
+    end if;
+    insert into signatar (dokument_id, person_id, ekstern) values (i.dokument_id, meg, true) on conflict do nothing;
+  end if;
+
+  update invitasjon set brukt_tid = now(), brukt_av = meg where id = i.id;
+  insert into logg (selskap_id, person_id, handling, detaljer) values (i.selskap_id, meg, 'invitasjon_godtatt', jsonb_build_object('invitasjon', i.id));
+  return jsonb_strip_nulls(jsonb_build_object('selskap_id', i.selskap_id, 'selskap', (select navn from selskap where id = i.selskap_id), 'dokument_id', i.dokument_id));
+end $$;
+
+-- Dokumentlisten sier hvilket organ dokumentet h\xF8rer til, og hvem som er invitert men ikke har logget inn.
+create or replace function selskap_dokumenter(p_selskap uuid) returns jsonb language sql stable as $$
+  select jsonb_build_object(
+    'kan_redigere', kan_redigere(p_selskap),
+    'kan_signere', coalesce((select jsonb_agg(jsonb_build_object('person_id', p.id, 'navn', p.navn, 'rolle', r.type) order by r.type, p.navn)
+        from (select distinct on (person_id) person_id, type from rolle where selskap_id = p_selskap and gyldig_til is null and person_id is not null order by person_id, type) r
+        join person p on p.id = r.person_id), '[]'),
+    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', d.id, 'type', d.type, 'organ', d.organ,
+        'inviterte', coalesce((select jsonb_agg(i.navn order by i.navn) from invitasjon_venter(d.id) i), '[]'), 'tittel', d.tittel, 'status', d.status, 'opprettet', d.opprettet, 'sendt_tid', d.sendt_tid, 'signert_tid', d.signert_tid,
+        'min_tur', d.status = 'til_signering' and exists (select 1 from signatar s where s.dokument_id = d.id and s.person_id = min_person_id())
+                   and not exists (select 1 from signatur g where g.dokument_id = d.id and g.person_id = min_person_id()),
+        'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode) order by p.navn)
+            from signatar s join person p on p.id = s.person_id left join signatur g on g.dokument_id = s.dokument_id and g.person_id = s.person_id
+            where s.dokument_id = d.id), '[]')) order by d.opprettet desc)
+      from dokument d where d.selskap_id = p_selskap), '[]'))
+$$;
+
+-- Alt som venter p\xE5 min signatur, og det jeg nylig har signert, p\xE5 tvers av selskaper.
+create function mine_signeringer() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('dokument_id', d.id, 'tittel', d.tittel, 'type', d.type, 'selskap_id', d.selskap_id, 'selskap', s.navn,
+      'status', d.status, 'sendt_tid', d.sendt_tid, 'min_tur', d.status = 'til_signering' and g.person_id is null, 'signert_tid', g.signert_tid,
+      'i_selskapet', har_tilgang(d.selskap_id)) order by (d.status = 'til_signering' and g.person_id is null) desc, d.sendt_tid desc), '[]')
+  from signatar x join dokument d on d.id = x.dokument_id join selskap s on s.id = d.selskap_id
+  left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id
+  where x.person_id = min_person_id()
+    and (d.status = 'til_signering' or (d.status = 'signert' and d.signert_tid > now() - interval '90 days'))
+$$;
+
+-- Ett dokument jeg er bedt om \xE5 signere, uten at jeg trenger tilgang til selskapet.
+create function mitt_dokument(p_dokument uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('id', d.id, 'selskap_id', d.selskap_id, 'selskap', s.navn, 'tittel', d.tittel, 'type', d.type, 'status', d.status, 'innhold', d.innhold,
+    'sha256', coalesce(d.innhold_sha256, fingeravtrykk(d.innhold)), 'uendret', d.innhold_sha256 is null or d.innhold_sha256 = fingeravtrykk(d.innhold),
+    'sendt_tid', d.sendt_tid, 'signert_tid', d.signert_tid, 'i_selskapet', har_tilgang(d.selskap_id),
+    'min_tur', d.status = 'til_signering' and not exists (select 1 from signatur g where g.dokument_id = d.id and g.person_id = min_person_id()),
+    'signatarer', coalesce((select jsonb_agg(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid) order by p.navn)
+        from signatar x join person p on p.id = x.person_id left join signatur g on g.dokument_id = x.dokument_id and g.person_id = x.person_id
+        where x.dokument_id = d.id), '[]'),
+    'inviterte', coalesce((select jsonb_agg(i.navn order by i.navn) from invitasjon i where i.dokument_id = d.id and i.brukt_tid is null and i.trukket_tid is null), '[]'))
+  from dokument d join selskap s on s.id = d.selskap_id
+  where d.id = p_dokument and exists (select 1 from signatar x where x.dokument_id = d.id and x.person_id = min_person_id())
+$$;
+
+-- Oversikten sier hvor mange dokumenter i selskapet som venter p\xE5 min signatur.
+create or replace function selskap_oversikt(p_selskap uuid) returns jsonb language sql stable as $$
+  select selskap_oversikt_grunn(p_selskap) || jsonb_build_object(
+    'aksjonaer', er_aksjonaer(p_selskap), 'bare_aksjonaer', not har_tilgang(p_selskap), 'i_styret', i_styret(p_selskap),
+    'kan_invitere', kan_invitere(p_selskap),
+    'venter_min_signatur', (select count(*) from signatar x join dokument d on d.id = x.dokument_id
+        where d.selskap_id = p_selskap and d.status = 'til_signering' and x.person_id = min_person_id()
+          and not exists (select 1 from signatur g where g.dokument_id = d.id and g.person_id = x.person_id)))
+$$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array['invitasjon_venter(uuid)', 'fullfor_hvis_ferdig(uuid)', 'send_til_signering_med_andre(uuid, uuid[], jsonb)', 'mine_signeringer()', 'mitt_dokument(uuid)'] loop
+    execute format('revoke execute on function %s from public', f);
+    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;
+    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;
+  end loop;
+  -- Brukes bare av funksjonene over.
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke execute on function fullfor_hvis_ferdig(uuid) from authenticated; end if;
+end $$;
+`;
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -3459,7 +3859,7 @@ var tolkFor = (o, fane) => tolk3.selskap !== o.id ? {} : tolk3.fra && tolk3.fane
 var opp = {};
 var tolk3 = {};
 var denne = (x, o) => x.selskap === o.id ? { felt: x.felt, res: x.res } : {};
-var sign = { feil: null };
+var sign = { feil: null, ny: {}, lenker: null };
 var innlogging = { feil: null, ukjent: null };
 var BANKID = { domene: "noraq.test.idura.broker", klientId: "urn:my:application:identifier:274509" };
 var bankidPa = () => Boolean(LIVE2) || ["https://styrbord.app", "http://localhost:5173"].includes(location.origin);
@@ -3534,6 +3934,8 @@ async function start() {
       tilgang.invFeil = null;
       tilgang.ny = null;
       sign.feil = null;
+      sign.lenker = null;
+      sign.ny = {};
       moteplan.feil = null;
       leggTil.feil = leggTil.melding = null;
       tegn();
@@ -3553,7 +3955,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
@@ -3566,6 +3968,8 @@ async function start() {
     tilgang.invFeil = null;
     tilgang.ny = null;
     sign.feil = null;
+    sign.lenker = null;
+    sign.ny = {};
     moteplan.feil = null;
     tegn();
   });
@@ -3937,6 +4341,19 @@ async function sendSkjema(ev) {
     await tegn(false);
     return;
   }
+  if (skjema.dataset.skjema === "nytt-dokument") {
+    sign.ny = { selskap: selskap2, felt: f, apen: true, feil: null };
+    try {
+      const nyId = await bruker.rpc("lag_dokument", { selskap: selskap2, type: ["avtale", "arbeidsavtale"].includes(f.slag) ? f.slag : "dokument", tittel: f.tittel, innhold: f.innhold, organ: "avtale", motedato: null });
+      sign.ny = {};
+      location.hash = `#/selskap/${selskap2}/signering/${nyId}`;
+      return;
+    } catch (err) {
+      sign.ny.feil = String(err?.message ?? err);
+    }
+    await tegn(false);
+    return;
+  }
   if (["lagre-dokument", "send-signering", "signer"].includes(skjema.dataset.skjema)) {
     try {
       sign.feil = null;
@@ -3953,7 +4370,10 @@ async function sendSkjema(ev) {
       }
       if (skjema.dataset.skjema === "send-signering") {
         const personer = [...skjema.querySelectorAll('input[name="person"]:checked')].map((x) => x.value);
-        await bruker.rpc("send_til_signering", { dokument: skjema.dataset.dokument, personer: `{${personer.join(",")}}` });
+        const navn = [...skjema.querySelectorAll('input[name="andre_navn"]')].map((x) => x.value.trim()), kontakt = [...skjema.querySelectorAll('input[name="andre_kontakt"]')].map((x) => x.value.trim());
+        const andre = navn.map((n, i) => ({ navn: n, epost: kontakt[i]?.includes("@") ? kontakt[i] : null, mobil: kontakt[i] && !kontakt[i].includes("@") ? kontakt[i] : null })).filter((x) => x.navn || x.epost || x.mobil);
+        const lenker = await bruker.rpc("send_til_signering_med_andre", { dokument: skjema.dataset.dokument, personer: `{${personer.join(",")}}`, andre: JSON.stringify(andre) });
+        sign.lenker = lenker?.length ? { dokument: skjema.dataset.dokument, liste: lenker } : null;
       }
       if (skjema.dataset.skjema === "signer") await bruker.rpc("signer_dokument", { dokument: skjema.dataset.dokument, sha256: skjema.dataset.sha });
     } catch (err) {
@@ -4037,7 +4457,7 @@ async function tegn(tilTopp = true) {
         const r = await app.som(uid).rpc("godta_invitasjon", { kode: sti[1] });
         meg = await app.som(uid).rpc("meg");
         tilgang.melding = `Du er n\xE5 koblet til ${r.selskap}.`;
-        history.replaceState(null, "", location.pathname + `#/selskap/${r.selskap_id}`);
+        history.replaceState(null, "", location.pathname + (r.dokument_id ? `#/signer/${r.dokument_id}` : `#/selskap/${r.selskap_id}`));
         return tegn();
       } catch (err) {
         rot.innerHTML = invitasjonFeil(meg, String(err?.message ?? err));
@@ -4110,7 +4530,7 @@ async function tegn(tilTopp = true) {
       } else if (sti[2] === "signering") {
         const liste = await bruker.rpc("selskap_dokumenter", { selskap: o.id });
         const d = sti[3] ? await bruker.rpc("dokument_detalj", { dokument: sti[3] }) : null;
-        rot.innerHTML = d && d.selskap_id === o.id ? signerDokument({ meg, o, d, liste, ...sign }) : signering({ meg, o, liste });
+        rot.innerHTML = d && d.selskap_id === o.id ? signerDokument({ meg, o, d, liste, feil: sign.feil, lenker: sign.lenker?.dokument === d.id ? sign.lenker.liste : null, base: `${location.origin}${location.pathname}` }) : signering({ meg, o, liste, ny: sign.ny.selskap === o.id ? sign.ny : {} });
       } else if (sti[2] === "moter") rot.innerHTML = sti[3] === "styre" ? styremoteSide({
         meg,
         o,
@@ -4129,6 +4549,12 @@ async function tegn(tilTopp = true) {
         rot.innerHTML = fristside({ meg, o, frister: frister2, plan: ar ? varslingsplan(ar) : null, ...frist });
       } else if (sti[2] === "innsending") rot.innerHTML = innsending({ meg, o, f: await bruker.rpc("forslag_detalj", { selskap: o.id }), ...send });
       else rot.innerHTML = sti[2] ? ikkeBygget({ meg, o, aktiv: MENYSTIER[sti[2]] ?? "Oversikt" }) : selskap({ meg, o });
+    } else if (sti[0] === "signer" && sti[1]) {
+      const d = await bruker.rpc("mitt_dokument", { dokument: sti[1] });
+      document.title = `${d?.tittel ?? "Signering"} \u2013 Styrbord`;
+      rot.innerHTML = d ? signerEnkel({ meg, d, feil: sign.feil }) : invitasjonFeil(meg, "Du er ikke bedt om \xE5 signere dette dokumentet, eller det er trukket tilbake.");
+      if (tilTopp === true) window.scrollTo(0, 0);
+      return;
     } else if (sti[0] === "kart") {
       const [selskaper, kart] = [await bruker.rpc("mine_selskaper"), await bruker.rpc("mitt_kart")];
       const valgt = sti[1] && selskaper.some((x) => x.id === sti[1]) ? await bruker.rpc("selskap_oversikt", { selskap: sti[1] }) : null;
@@ -4143,7 +4569,7 @@ async function tegn(tilTopp = true) {
     } else {
       const [selskaper, forslag] = [await bruker.rpc("mine_selskaper"), await bruker.rpc("mine_forslag")];
       document.title = "Mine selskaper \u2013 Styrbord";
-      rot.innerHTML = mineSelskaper({ meg, selskaper, forslag, leggTil: LIVE2 ? leggTil : null });
+      rot.innerHTML = mineSelskaper({ meg, selskaper, forslag, leggTil: LIVE2 ? leggTil : null, signeringer: await bruker.rpc("mine_signeringer") });
     }
     if (tilTopp === true) window.scrollTo(0, 0);
   } catch (err) {
