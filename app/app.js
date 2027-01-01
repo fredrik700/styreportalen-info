@@ -295,6 +295,7 @@ async function leggInnTestdata(db, { noraqEnhet, noraqRoller }) {
   for (const s of [noraq, fjordlys, holding, nordvik, kaikanten, bryggekanten, lie]) await db.query("select lag_aksjonaeroppgave($1, 2026)", [s]);
   for (const s of [noraq, fjordlys, holding, nordvik, kaikanten, bryggekanten, lie]) await opprettFrister(db, s, 2027);
   await db.query(`update forslag set status = 'levert' where selskap_id = $1`, [lie]);
+  await db.query(`insert into altinn_systembruker (selskap_id, status, avgjort) values ($1, 'godkjent', now())`, [lie]);
   return { noraq, fjordlys, nordvik, holding, kaikanten, bryggekanten, lie, byra: byra2 };
 }
 var EVA = { navn: "Eva Strand", fodselsdato: "1975-10-08" };
@@ -1539,6 +1540,18 @@ ${selskaper.length ? `<section><div class="kort rull kartflate"><svg viewBox="0 
 ${valgt ? selskapskort({ o: valgt, s: selskaper.find((x) => x.id === valgt.id), kart, selskaper }) : ""}
 </main>`;
 }
+var ALTINN = {
+  godkjent: ["Godkjent", "ok", (a) => a.avgjort ? `Selskapet godkjente Styrbord ${dato(a.avgjort.slice(0, 10))}.` : ""],
+  venter: ["Venter p\xE5 godkjenning", "venter", () => "Daglig leder eller styreleder m\xE5 godkjenne Styrbord i Altinn."],
+  avvist: ["Avvist i Altinn", "feil", () => "Oppgaver kan ikke sendes f\xF8r selskapet godkjenner."],
+  trukket: ["Trukket i Altinn", "feil", () => "Oppgaver kan ikke sendes f\xF8r selskapet godkjenner p\xE5 nytt."],
+  ikke_koblet: ["Ikke godkjent enn\xE5", "venter", () => "Oppgaver kan ikke sendes f\xF8r selskapet har godkjent Styrbord i Altinn."]
+};
+function altinnStatus(a) {
+  if (!a) return "";
+  const [tekst2, type, mer] = ALTINN[a.status] ?? ALTINN.ikke_koblet;
+  return `${chip(tekst2, type)} <span class="dempet">${e(mer(a))}</span>`;
+}
 function selskapskort({ o, s, kart, selskaper }) {
   const [tekst2, type] = statusForSelskap(s);
   const eiere = kart.eierskap.filter((k) => k.selskap_id === o.id).map((k) => `${k.meg ? "Deg" : k.eier_navn} ${pst(k.andel)}`);
@@ -1556,6 +1569,7 @@ ${rad("Aksjekapital", o.aksjekapital != null ? `${e(tall(o.aksjekapital))} krone
 ${rad("Stiftet", o.stiftelsesdato ? e(dato(o.stiftelsesdato)) : "")}
 ${rad("Styre og ledelse", styre.length ? e(ramse2(styre)) : "")}
 ${rad("Neste frist", s.neste_frist ? e(dato(s.neste_frist)) : "")}
+${rad("Altinn", altinnStatus(o.altinn))}
 </dl>
 <div class="selskapskort-knapper">${s.bare_aksjonaer ? "" : `<a class="knapp primar" href="#/selskap/${e(o.id)}">\xC5pne selskapet</a>`}<a class="knapp ${s.bare_aksjonaer ? "primar" : "sekundar"}" href="#/selskap/${e(o.id)}/arkiv">Arkiv</a>${s.bare_aksjonaer ? "" : `<a class="knapp sekundar" href="#/selskap/${e(o.id)}/aksjeeierbok">Aksjeeierbok</a>`}</div>
 </div></section>`;
@@ -3785,6 +3799,9 @@ begin
 end $$;
 `;
 
+// supabase/migrations/0022_altinn_systembruker.sql
+var altinn_systembruker_default = "-- Styrbord: selskapets godkjenning av Styrbord i Altinn (systembruker).\n-- Altinn avgj\xF8r hvem som har myndighet: daglig leder, styreleder eller en tilgangsstyrer godkjenner der.\n-- Styrbord lagrer bare utfallet. Ingen oppgave kan settes til \xABsendt\xBB f\xF8r selskapet har godkjent.\n-- Statusen settes av serveren etter svar fra Altinn, aldri av en innlogget bruker.\n\ncreate table altinn_systembruker (\n  selskap_id uuid primary key references selskap on delete cascade,\n  status text not null default 'venter' check (status in ('venter', 'godkjent', 'avvist', 'trukket')),\n  altinn_id text,                              -- systembrukerens id i Altinn, n\xE5r den finnes\n  bedt_av uuid references person,\n  bedt timestamptz not null default now(),\n  avgjort timestamptz,\n  check ((status = 'venter') = (avgjort is null))\n);\n\n-- Radniv\xE5sikkerhet uten regler: tabellen n\xE5s bare gjennom funksjonene under.\nalter table altinn_systembruker enable row level security;\nrevoke all on altinn_systembruker from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on altinn_systembruker from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on altinn_systembruker from authenticated; end if;\nend $$;\n\ncreate function altinn_godkjent(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select exists (select 1 from altinn_systembruker where selskap_id = p_selskap and status = 'godkjent')\n$$;\n\n-- Serveren registrerer at en foresp\xF8rsel er sendt til Altinn, og hvem i Styrbord som ba om den.\ncreate function altinn_registrer_foresporsel(p_selskap uuid, p_person uuid, p_altinn_id text) returns void\nlanguage plpgsql security definer set search_path = public as $$\nbegin\n  if not exists (select 1 from rolle r where r.selskap_id = p_selskap and r.person_id = p_person\n                 and r.type in ('styreleder', 'daglig_leder') and r.gyldig_til is null) then\n    raise exception 'Bare styreleder og daglig leder kan be om godkjenning i Altinn';\n  end if;\n  insert into altinn_systembruker (selskap_id, status, altinn_id, bedt_av) values (p_selskap, 'venter', nullif(btrim(p_altinn_id), ''), p_person)\n  on conflict (selskap_id) do update set status = 'venter', altinn_id = excluded.altinn_id, bedt_av = excluded.bedt_av, bedt = now(), avgjort = null\n    where altinn_systembruker.status <> 'godkjent';\nend $$;\n\n-- Serveren registrerer svaret fra Altinn.\ncreate function altinn_registrer_svar(p_selskap uuid, p_status text, p_altinn_id text) returns void\nlanguage plpgsql security definer set search_path = public as $$\nbegin\n  if p_status not in ('godkjent', 'avvist', 'trukket') then raise exception 'Ukjent status fra Altinn'; end if;\n  update altinn_systembruker set status = p_status, altinn_id = coalesce(nullif(btrim(p_altinn_id), ''), altinn_id), avgjort = now()\n   where selskap_id = p_selskap;\n  if not found then raise exception 'Det er ikke bedt om godkjenning for dette selskapet'; end if;\nend $$;\n\n-- Ingen oppgave sendes uten at selskapet har godkjent Styrbord i Altinn.\ncreate function forslag_altinn_sperre() returns trigger language plpgsql security definer set search_path = public as $$\nbegin\n  if new.status = 'sendt' and (tg_op = 'INSERT' or old.status is distinct from 'sendt') and not altinn_godkjent(new.selskap_id) then\n    raise exception 'Selskapet har ikke godkjent Styrbord i Altinn. Oppgaven kan ikke sendes.';\n  end if;\n  return new;\nend $$;\n-- Navnet gj\xF8r at den kj\xF8rer etter de andre statussperrene.\ncreate trigger forslag_zz_altinn_sperre before insert or update on forslag\nfor each row execute function forslag_altinn_sperre();\n\n-- Oversikten sier hvor selskapet st\xE5r i Altinn. Bare de som har tilgang til selskapet f\xE5r vite det.\ncreate function altinn_status(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when har_tilgang(p_selskap) then jsonb_build_object(\n      'status', coalesce((select a.status from altinn_systembruker a where a.selskap_id = p_selskap), 'ikke_koblet'),\n      'bedt', (select a.bedt from altinn_systembruker a where a.selskap_id = p_selskap),\n      'avgjort', (select a.avgjort from altinn_systembruker a where a.selskap_id = p_selskap)) end\n$$;\n\nalter function selskap_oversikt(uuid) rename to selskap_oversikt_for_altinn;\ncreate function selskap_oversikt(p_selskap uuid) returns jsonb language sql stable as $$\n  select o || jsonb_strip_nulls(jsonb_build_object('altinn', altinn_status(p_selskap)))\n  from (select selskap_oversikt_for_altinn(p_selskap) as o) x\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['altinn_godkjent(uuid)', 'altinn_registrer_foresporsel(uuid, uuid, text)', 'altinn_registrer_svar(uuid, text, text)', 'selskap_oversikt(uuid)', 'selskap_oversikt_for_altinn(uuid)', 'altinn_status(uuid)', 'forslag_altinn_sperre()'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n  end loop;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then\n    grant execute on function selskap_oversikt(uuid) to authenticated;\n    grant execute on function selskap_oversikt_for_altinn(uuid) to authenticated;\n    grant execute on function altinn_status(uuid) to authenticated;\n    revoke execute on function forslag_altinn_sperre() from authenticated;\n    revoke execute on function altinn_godkjent(uuid) from authenticated;\n    revoke execute on function altinn_registrer_foresporsel(uuid, uuid, text) from authenticated;\n    revoke execute on function altinn_registrer_svar(uuid, text, text) from authenticated;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'service_role') then\n    grant execute on function altinn_registrer_foresporsel(uuid, uuid, text) to service_role;\n    grant execute on function altinn_registrer_svar(uuid, text, text) to service_role;\n    grant execute on function altinn_godkjent(uuid) to service_role;\n  end if;\nend $$;\n";
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -3955,7 +3972,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default, altinn_systembruker_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
