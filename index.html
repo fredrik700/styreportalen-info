@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Styrbord – styreportalen med alt innebygd</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="Styrbord – styreportalen med alt innebygd">
+<meta property="og:description" content="Styremøter, protokoller og signering. Aksjeeierbok, frister og innsending. Ett verktøy for styret, eierne og regnskapsføreren.">
+<meta property="og:url" content="https://styrbord.app/">
+<meta property="og:image" content="https://styrbord.app/skjerm-styre.jpg">
 <meta name="description" content="Styrbord er styreportalen for aksjeselskap: styremøter, protokoller og signering, aksjeeierbok, frister og innsending. Ett verktøy for styret, eierne og regnskapsføreren.">
 <link rel="icon" type="image/svg+xml" href="ikon.svg">
 <style>
@@ -67,6 +72,21 @@
   .seksjonstopp p:not(.oye) { font-size: 20px; color: var(--gra); margin-top: 14px; }
   .oye { font-size: 15px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--gronn); margin-bottom: 12px; }
 
+  @media (max-width: 760px) { .topp nav { flex-wrap: nowrap; overflow-x: auto; width: 100%; gap: 22px; scrollbar-width: none; } .topp nav::-webkit-scrollbar { display: none; } .topp nav a { white-space: nowrap; font-size: 15px; } .topp nav .knapp { display: none; } }
+  .moduler { background: #123258; padding: 44px 0 56px; border-top: 1px solid rgba(255,255,255,.14); }
+  .moduler .inn { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .moduler a { display: block; min-width: 0; overflow-wrap: anywhere; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.16); border-radius: 12px; padding: 20px 22px; color: #fff; text-decoration: none; }
+  .moduler a:hover, .moduler a:focus-visible { background: rgba(255,255,255,.11); border-color: var(--lysgronn); }
+  .moduler strong { display: block; font-size: 19px; letter-spacing: -0.01em; }
+  .moduler span { display: block; color: #C9CED8; font-size: 15.5px; margin-top: 6px; line-height: 1.4; }
+  .band { background: var(--aksent); color: #fff; }
+  .band .inn { display: flex; flex-wrap: wrap; gap: 18px 32px; align-items: center; justify-content: space-between; padding-top: 44px; padding-bottom: 44px; }
+  .band h2 { color: #fff; margin: 0; font-size: clamp(24px, 3.4vw, 34px); }
+  .band p { margin: 6px 0 0; color: #D5DCEA; }
+  .faq details { border-top: 1px solid var(--linje); padding: 18px 0; }
+  .faq details:last-child { border-bottom: 1px solid var(--linje); }
+  .faq summary { cursor: pointer; font-weight: 700; font-size: 19px; }
+  .faq details p { margin: 10px 0 0; color: var(--gra); max-width: 70ch; }
   .tre { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
   .steg { border-top: 3px solid var(--blekk); padding-top: 18px; }
   .steg .nr { font-weight: 800; font-size: 15px; color: var(--gronn); letter-spacing: .08em; }
@@ -101,7 +121,7 @@
   .merke-ok { background: #DDF1E7; color: #0F4F36; } .merke-folg { background: #F6ECD4; color: #5C4300; }
   .varsel { background: #F6E1DD; color: #8C1D10 !important; border-radius: 6px; padding: 10px 14px; }
 
-  .priser { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .priser { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
   .pris { background: var(--hvit); border: 1px solid var(--linje); border-radius: 10px; padding: 28px; }
   .pris.fremhev { border: 2px solid var(--blekk); background: var(--blekk); color: #fff; } .pris.fremhev .enhet { color: #B9BEC8; } .pris.fremhev ul { color: #DADDE3; } .pris.fremhev .tall { color: var(--lysgronn); }
   .pris .tall { font-size: 46px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; margin: 16px 0 4px; }
@@ -137,16 +157,40 @@
   <div class="skjermramme"><div class="skjerm"><img src="skjerm-styre.jpg" width="1600" height="972" alt="Skjermbilde fra Styrbord: møtekalender for styret med foreslåtte styremøter per kvartal og generalforsamling i juni."></div><p class="lapp">Møtekalenderen foreslår årets styremøter.</p><p class="lapp to">Protokollen signeres samme sted.</p></div>
 </div></div>
 
-<section class="lys"><div class="inn to">
-  <div><p class="oye">Styreportal</p><h2>Styrerommet, fra innkalling til signert protokoll</h2>
-    <ul class="punkt"><li>Møtekalender for året, med forslag til styremøter og generalforsamling ut fra hvor mange eiere selskapet har.</li><li>Styremedlemmene legger inn saker til «Eventuelt» helt fram til møtet starter.</li><li>Innkalling og protokoll skrives fra selskapets opplysninger. Styrets dokumenter og generalforsamlingens holdes hver for seg.</li></ul></div>
-  <img src="skjerm-styre.jpg" width="1600" height="972" loading="lazy" alt="Skjermbilde fra Styrbord: møtekalender med styremøter og generalforsamling.">
+<section class="moduler" aria-label="Moduler"><div class="inn">
+  <a href="#styreportal"><strong>Styreportal</strong><span>Møtekalender, innkalling, protokoll og arkiv.</span></a>
+  <a href="#signering"><strong>Signering</strong><span>For protokoller, avtaler og arbeidsavtaler.</span></a>
+  <a href="#aksjeeierbok"><strong>Aksjeeierbok</strong><span>Aksjenummer, hendelser og konsernkart.</span></a>
+  <a href="#frister"><strong>Frister og innsending</strong><span>Oppgaver til Skatteetaten og fristvakt.</span></a>
 </div></section>
 
-<section><div class="inn to">
+<section id="styreportal" class="lys"><div class="inn to">
+  <div><p class="oye">Styreportal</p><h2>Styrerommet, fra innkalling til signert protokoll</h2>
+    <ul class="punkt"><li>Møtekalender for året, med forslag til styremøter og generalforsamling ut fra hvor mange eiere selskapet har.</li><li>Styremedlemmene legger inn saker til «Eventuelt» helt fram til møtet starter.</li><li>Innkalling og protokoll skrives fra selskapets opplysninger. Styrets dokumenter og generalforsamlingens holdes hver for seg.</li></ul></div>
+  <img src="skjerm-arkiv.jpg" width="1600" height="972" loading="lazy" alt="Skjermbilde fra Styrbord: arkivet med protokoller sortert på generalforsamling, styret og avtaler.">
+</div></section>
+
+<section id="signering"><div class="inn to">
   <img src="skjerm-signering.jpg" width="1600" height="972" loading="lazy" alt="Skjermbilde fra Styrbord: signeringsoversikt med avtaler, styrets protokoller og status per dokument.">
   <div><p class="oye">Signering</p><h2>Signering innebygd. Også for avtalene.</h2>
     <ul class="punkt"><li>Protokoller signeres der de skrives, og havner i arkivet når alle har signert.</li><li>Samme signering brukes til arbeidsavtaler, kundeavtaler og andre dokumenter.</li><li>Den som skal signere, trenger ikke være bruker. En lenke er nok.</li></ul></div>
+</div></section>
+
+<section id="aksjeeierbok" class="lys"><div class="inn to">
+  <div><p class="oye">Aksjeeierboken</p><h2>Boken er kilden. Resten følger av den.</h2>
+    <ul class="punkt"><li>Fører du en overdragelse, oppdateres forslaget til aksjonærregisteroppgaven av seg selv.</li><li>Innkalling og protokoll henter aksjeeiere, aksjetall og roller derfra.</li><li>Mangler en opplysning, sier portalen hvilken, og hvem den gjelder.</li></ul></div>
+  <img src="skjerm-bok.jpg" width="1600" height="972" loading="lazy" alt="Skjermbilde fra Styrbord: aksjeeierboken med aksjonærer, aksjenummer, andel og historikk.">
+</div></section>
+
+<section id="frister"><div class="inn to">
+  <img src="skjerm-selskap.jpg" width="1600" height="972" loading="lazy" alt="Skjermbilde fra Styrbord: aksjonærregisteroppgaven er fylt ut fra aksjeeierboken og står klar til bekreftelse.">
+  <div><p class="oye">Frister og innsending</p><h2>Styr unna mulkten</h2>
+    <ul class="punkt"><li>Aksjonærregisteroppgaven fylles ut fra aksjeeierboken. Du ser over og bekrefter.</li><li>Fristlisten viser hva som står for tur, og hvem som må gjøre noe.</li><li>Leverer regnskapsføreren fra sitt eget program, bekrefter de her med kvittering.</li></ul></div>
+</div></section>
+
+<section class="band"><div class="inn">
+  <div><h2>Prøv med oppdiktede selskaper</h2><p>Testversjonen kjører i nettleseren. Ingen registrering.</p></div>
+  <div class="valg" style="margin:0"><a class="knapp gronn" href="app/">Prøv testversjonen</a><a class="knapp kant" href="#pris">Se prisene</a></div>
 </div></section>
 
 <section class="lys"><div class="inn">
@@ -173,13 +217,7 @@
   </div>
 </div></section>
 
-<section class="lys"><div class="inn to">
-  <div><p class="oye">Aksjeeierboken</p><h2>Boken er kilden. Resten følger av den.</h2>
-    <ul class="punkt"><li>Fører du en overdragelse, oppdateres forslaget til aksjonærregisteroppgaven av seg selv.</li><li>Innkalling og protokoll henter aksjeeiere, aksjetall og roller derfra.</li><li>Mangler en opplysning, sier portalen hvilken, og hvem den gjelder.</li></ul></div>
-  <img src="skjerm-bok.jpg" width="1600" height="972" loading="lazy" alt="Skjermbilde fra Styrbord: aksjeeierboken med aksjonærer, aksjenummer, andel og historikk.">
-</div></section>
-
-<section id="kontroll"><div class="inn">
+<section id="kontroll" class="lys"><div class="inn">
   <div class="seksjonstopp"><p class="oye">For eier og daglig leder</p><h2>Se at det er levert. Uansett hvem som leverer.</h2><p>Mulkten kommer til selskapet, ikke til regnskapsføreren. Styrbord viser deg status på hver oppgave, så du slipper å spørre.</p></div>
   <div class="tre">
     <div class="steg"><h3>Status per oppgave</h3><p>Levert, bekreftet eller ikke påbegynt, med frist og hvem som står for tur.</p></div>
@@ -189,7 +227,7 @@
   <p class="dempet liten" style="margin-top:18px">Leveringer fra andre systemer bygger på bekreftelsen fra den som leverte. Styrbord kontrollerer dem ikke mot Skatteetaten.</p>
 </div></section>
 
-<section id="byra" class="lys"><div class="inn">
+<section id="byra"><div class="inn">
   <div class="seksjonstopp"><p class="oye">For regnskapsbyrå og revisor</p><h2>Hele klientlisten i ett bilde</h2><p>Byrået forbereder og kontrollerer. Klienten bekrefter selv, eller gir byrået fullmakt til å bekrefte.</p></div>
   <div class="tre">
     <div class="steg"><h3>Klientliste per oppgave</h3><p>Se hvem som venter på deg, hvem som venter på kunden, og hva som er levert.</p></div>
@@ -220,11 +258,21 @@
   <p class="dempet liten" style="margin-top:18px">Prisene er uten merverdiavgift. Styrbord er ikke åpnet for betalende kunder ennå.</p>
 </div></section>
 
-<section class="lys"><div class="inn">
+<section class="lys faq"><div class="inn">
+  <div class="seksjonstopp"><p class="oye">Spørsmål og svar</p><h2>Det folk spør om først</h2></div>
+  <details><summary>Hvem må betale?</summary><p>Prisen er per bruker. Den som bare er invitert for å signere et dokument, betaler ingenting. Revisor betaler ikke for sakene klienten inviterer til.</p></details>
+  <details><summary>Kan jeg bruke bare signeringen?</summary><p>Ja. Signering av avtaler kan kjøpes alene, for eksempel til arbeidsavtaler og kundeavtaler, uten resten av portalen.</p></details>
+  <details><summary>Kan regnskapsføreren gjøre jobben for oss?</summary><p>Ja. Selskapet gir regnskapsføreren fullmakt for bestemte oppgaver, og kan trekke den når som helst. Leverer de fra sitt eget program, bekrefter de leveringen her med referanse eller kvittering.</p></details>
+  <details><summary>Sender Styrbord inn til Skatteetaten?</summary><p>Ikke ennå. Styrbord fyller ut aksjonærregisteroppgaven og lar deg bekrefte den. Selve innsendingen åpner når Styrbord er godkjent som sluttbrukersystem. Arbeidet med godkjenningen er i gang.</p></details>
+  <details><summary>Logger jeg inn med BankID?</summary><p>BankID er bestilt og under test. Testversjonen bruker oppdiktede testpersoner, så du kan prøve uten å logge inn.</p></details>
+  <details><summary>Kan jeg ha flere selskaper?</summary><p>Ja. Du har én innlogging for alle selskapene du har rolle i eller eier, og konsernkartet viser hvordan de henger sammen.</p></details>
+</div></section>
+
+<section><div class="inn">
   <div class="seksjonstopp"><p class="oye">Status</p><h2>Ærlig om hvor vi er</h2><p>Styrbord er under utvikling. Testversjonen er åpen for alle, med oppdiktede selskaper.</p></div>
   <div class="statusliste">
-    <div><h3>Virker i testversjonen</h3><ul><li>Aksjeeierbok, føringer og historikk</li><li>Forslag til aksjonærregisteroppgaven og bekreftelse</li><li>Frister og varslingsplan</li><li>Innkalling, protokoll og kravsjekk</li><li>Signeringsløp og fullmakter</li><li>Klientliste for byrå</li></ul></div>
-    <div><h3>Kommer</h3><ul><li>Innsending til Skatteetaten og Brønnøysundregistrene. Det krever godkjenning som systemleverandør.</li><li>Innlogging og signering med BankID for alle</li><li>Varsler på e-post og SMS</li><li>Juridisk kvalitetssikring av dokumenttekstene</li></ul></div>
+    <div><h3>Virker i testversjonen</h3><ul><li>Møtekalender, innkalling, protokoll og kravsjekk</li><li>Signeringsløp for protokoller og avtaler</li><li>Arkiv, konsernkart og selskapskort</li><li>Aksjeeierbok, føringer og historikk</li><li>Forslag til aksjonærregisteroppgaven og bekreftelse</li><li>Frister, fullmakter og klientliste for regnskapsfører</li></ul></div>
+    <div><h3>Kommer</h3><ul><li>Innsending til Skatteetaten og Brønnøysundregistrene. Det krever godkjenning som systemleverandør.</li><li>Innlogging og signering med BankID for alle</li><li>Varsler på e-post og SMS</li><li>Betaling med kort og faktura</li><li>Juridisk kvalitetssikring av dokumenttekstene</li></ul></div>
   </div>
 </div></section>
 
