@@ -271,3 +271,34 @@ h1, h2, h3 { overflow-wrap: break-word; }
 .modulpris strong { font-size: 28px; letter-spacing: -0.02em; } .modulpris { margin: 0; }
 .valgrad { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; } .valgrad label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Kom i gang, status for alle selskapene og opprettelse av aksjeeierboken */
+.knapperad { display: flex; gap: 8px; flex-wrap: wrap; }
+.kig { list-style: none; margin: 0; padding: 4px 24px; max-width: none; }
+.kig li { display: flex; align-items: center; gap: 16px; padding: 16px 0; border-bottom: 1px solid #E4E4DF; }
+.kig li:last-child { border-bottom: 0; }
+.kig-merke { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #8A8D93; display: grid; place-items: center; font-size: 15px; line-height: 1; color: #FFFFFF; }
+.kig li.gjort .kig-merke { background: #1F6B45; border-color: #1F6B45; }
+.kig li.gjort strong { font-weight: 500; color: #3C4047; }
+.kig-tekst { flex: 1; min-width: 0; }
+.kig .knapp { flex: none; }
+#bokforslag { margin-top: 24px; display: flex; flex-direction: column; gap: 16px; }
+#bokforslag .alvor ul { margin: 8px 0 0; padding-left: 20px; }
+@media (max-width: 640px) {
+  .kig { padding: 0 16px; }
+  .kig li { flex-wrap: wrap; gap: 12px; }
+  .kig .knapp { width: 100%; margin-left: 44px; width: calc(100% - 44px); }
+  /* Tabeller merket «stabel» blir ett kort per rad, med overskriften foran hver verdi. */
+  .kort.rull:has(> .t.stabel) { overflow: visible; background: none; border: 0; box-shadow: none; padding: 0; }
+  .t.stabel { min-width: 0 !important; display: block; }
+  .t.stabel thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .t.stabel tbody { display: flex; flex-direction: column; gap: 12px; }
+  .t.stabel tr { display: block; background: #FFFFFF; border: 1px solid #E4E4DF; border-radius: 8px; padding: 14px 16px; }
+  .t.stabel th[scope=row] { display: block; padding: 0 0 10px; border: 0; width: auto; }
+  .t.stabel td { display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 4px 12px; align-items: start; padding: 8px 0; border: 0; border-top: 1px solid #EEEEEA; width: auto; }
+  .t.stabel td::before { content: attr(data-etikett); color: #5A5E66; font-size: 14px; grid-row: span 2; }
+  .t.stabel td > * { grid-column: 2; }
+  .t.stabel td > .chip { justify-self: start; }
+  .t.stabel td.hoyre { text-align: left; }
+  .t.stabel td:not([data-etikett]) { display: block; }
+}

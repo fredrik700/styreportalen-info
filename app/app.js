@@ -3,6 +3,10 @@ var RPC = {
   meg: { sql: "select meg() as v", verdi: true },
   mine_selskaper: { sql: "select * from mine_selskaper()" },
   mine_forslag: { sql: "select * from mine_forslag()" },
+  mine_ventende: { sql: "select * from mine_ventende()" },
+  min_portefolje: { sql: "select min_portefolje() as v", verdi: true },
+  selskap_kom_i_gang: { sql: "select selskap_kom_i_gang($1::uuid) as v", verdi: true, args: ["selskap"] },
+  opprett_aksjeeierbok: { sql: "select opprett_aksjeeierbok($1::uuid, $2::date, $3::jsonb) as v", verdi: true, args: ["selskap", "dato", "eiere"] },
   mitt_kart: { sql: "select mitt_kart() as v", verdi: true },
   selskap_oversikt: { sql: "select selskap_oversikt($1::uuid) as v", verdi: true, args: ["selskap"] },
   selskap_aksjeeierbok: { sql: "select selskap_aksjeeierbok($1::uuid) as v", verdi: true, args: ["selskap"] },
@@ -58,10 +62,20 @@ var GRUNNLAG = `
 var RETTIGHETER = `
   grant usage on schema public, auth to authenticated, anon;
   grant execute on function auth.uid() to authenticated, anon;`;
+var TESTGODKJENNING = `
+  create function test_autogodkjenn() returns trigger language plpgsql security definer set search_path = public as $$
+  begin
+    if new.auth_user_id is not null then
+      insert into identitet_godkjent (auth_user_id, selskap_id, grunnlag) values (new.auth_user_id, null, 'test') on conflict do nothing;
+    end if;
+    return new;
+  end $$;
+  create trigger test_autogodkjenn after insert or update of auth_user_id on person for each row execute function test_autogodkjenn();`;
 async function settOpp(db, migreringer) {
   await db.exec(GRUNNLAG);
   for (const sql of migreringer) await db.exec(sql);
   await db.exec(RETTIGHETER);
+  await db.exec(TESTGODKJENNING);
 }
 function lagApp(db) {
   let ko = Promise.resolve();
@@ -733,10 +747,18 @@ ${venter.length ? `<div class="kort">${venter.map((d) => `<div class="forslagrad
 <a class="knapp primar" href="${signerlenke(d)}">Les og signer</a></div>`).join("")}</div>` : ""}
 ${ferdig.length ? `<details class="kort"><summary>Signert av deg (${ferdig.length})</summary>${ferdig.map((d) => `<p><a href="${signerlenke(d)}">${e(d.tittel)}</a> <span class="dempet">\xB7 ${e(d.selskap)} \xB7 ${d.status === "signert" ? "ferdig signert" : "venter p\xE5 andre"}</span></p>`).join("")}</details>` : ""}</section>`;
 }
-function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null, signeringer = [] }) {
+var VENTEGRUNNLAG = { ...ROLLE, aksjonaer: "Aksjon\xE6r" };
+function venterBekreftelse(ventende2) {
+  if (!ventende2.length) return "";
+  return `<section><div class="seksjonstopp"><h2>Venter p\xE5 bekreftelse</h2></div><div class="kort">
+<p>Du st\xE5r oppf\xF8rt i ${e(flertall(ventende2.length, "selskap", "selskaper"))} som du ikke har tilgang til enn\xE5. Navn og f\xF8dselsdato er ikke nok: to personer kan ha begge like.</p>
+<ul class="liste">${ventende2.map((v) => `<li><strong>${e(v.navn)}</strong> <span class="dempet">\xB7 ${e(orgnr3(v.orgnr))} \xB7 ${e(String(v.grunnlag).split(", ").map((g) => VENTEGRUNNLAG[g] ?? g).join(", "))}</span></li>`).join("")}</ul>
+<p class="dempet">Slik f\xE5r du tilgang: Be en som allerede bruker Styrbord for selskapet, om \xE5 invitere deg fra \xABPersoner og tilgang\xBB. Er du den f\xF8rste i selskapet, bekrefter Styrbord deg f\xF8r du slipper inn.</p></div></section>`;
+}
+function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null, signeringer = [], ventende: ventende2 = [] }) {
   const klare = forslag.filter((f) => f.status !== "mangler_opplysninger" && f.kan_bekrefte);
   const venterSign = signeringer.filter((d) => d.min_tur).length;
-  const overskrift = venterSign && !klare.length ? `${flertall(venterSign, "dokument venter", "dokumenter venter")} p\xE5 din signatur` : !selskaper.length ? "Du har ingen selskaper enn\xE5" : klare.length ? `${TALLORD[klare.length] ?? klare.length} forslag er ${klare.length === 1 ? "klart" : "klare"} til bekreftelse` : forslag.length ? "Ingenting er klart til bekreftelse enn\xE5" : "Alt er i orden";
+  const overskrift = venterSign && !klare.length ? `${flertall(venterSign, "dokument venter", "dokumenter venter")} p\xE5 din signatur` : !selskaper.length ? ventende2.length ? "Identiteten din m\xE5 bekreftes f\xF8rst" : "Du har ingen selskaper enn\xE5" : klare.length ? `${TALLORD[klare.length] ?? klare.length} forslag er ${klare.length === 1 ? "klart" : "klare"} til bekreftelse` : forslag.length ? "Ingenting er klart til bekreftelse enn\xE5" : "Alt er i orden";
   const liste = forslag.length ? `<div class="kort">${forslag.map((f) => {
     const t = forslagTekst(f);
     return `<div class="forslagrad"><div class="forslagrad-tekst"><div class="forslagrad-tittel">${e(t.tittel)}</div><div class="dempet">${e(f.selskap)}.${f.frist ? ` Frist ${dato(f.frist)}.` : ""}</div></div>
@@ -753,12 +775,41 @@ function mineSelskaper({ meg: meg2, selskaper, forslag, leggTil: leggTil2 = null
 <section><h1>${e(overskrift)}</h1>${liste}</section>
 ${minSignering(signeringer)}
 ${(meg2.byra ?? []).map((b) => `<section class="banner"><div class="banner-tekst"><h2>${e(b.navn)}</h2><p>Du arbeider i byr\xE5et. Klientlisten viser alle klientene dere har fullmakt fra.</p></div><a class="knapp hvit" href="#/byra">\xC5pne klientlisten</a></section>`).join("")}
-<section><div class="seksjonstopp"><h2>Mine selskaper</h2>${selskaper.length > 1 ? '<a class="knapp sekundar" href="#/kart">Se konsernkartet</a>' : ""}</div>${selskaper.length ? tabell : tom}</section>
+<section><div class="seksjonstopp"><h2>Mine selskaper</h2>${selskaper.length > 1 ? '<div class="knapperad"><a class="knapp sekundar" href="#/portefolje">Status for alle</a><a class="knapp sekundar" href="#/kart">Se konsernkartet</a></div>' : ""}</div>${selskaper.length ? tabell : ventende2.length ? "" : tom}</section>
+${venterBekreftelse(ventende2)}
 ${leggTil2 ? `<section><div class="seksjonstopp"><h2>Legg til selskap</h2></div><div class="kort">
 <p class="dempet">Skriv organisasjonsnummeret. Portalen henter selskapet og rollene fra Br\xF8nn\xF8ysundregistrene. Du f\xE5r tilgang hvis du st\xE5r med en rolle der.</p>
 ${leggTil2.feil ? `<p class="varsel-feil" role="alert">${e(leggTil2.feil)}</p>` : ""}${leggTil2.melding ? `<p class="varsel-info" role="status">${e(leggTil2.melding)}</p>` : ""}
 <form data-skjema="legg-til-selskap" class="skjemarad"><label>Organisasjonsnummer <input name="orgnr" inputmode="numeric" autocomplete="off" required pattern="[0-9 ]{9,11}" placeholder="9 siffer"></label><button class="knapp primar" type="submit">Hent selskapet</button></form>
 </div></section>` : ""}
+</main>`;
+}
+function portefoljeStatus(r, idag2 = /* @__PURE__ */ new Date()) {
+  const aar = idag2.getFullYear(), etterJuli = idag2 > new Date(aar, 6, 31, 23, 59, 59), etterJuni = idag2 > new Date(aar, 5, 30, 23, 59, 59);
+  const stiftetAar = r.stiftet ? Number(String(r.stiftet).slice(0, 4)) : null;
+  const f = r.oppgave;
+  const oppgave = !f ? r.bok === "mangler" ? ["Venter p\xE5 aksjeeierboken", "venter", ""] : ["Ikke opprettet", "noytral", ""] : ["sendt", "levert"].includes(f.status) ? ["Levert", "ok", f.eksternt ? `${f.periode}, bekreftet levert fra annet system` : String(f.periode)] : f.status === "bekreftet" ? ["Bekreftet, ikke sendt", "venter", `${f.periode}. Frist ${dato(f.frist)}`] : f.status === "mangler_opplysninger" ? ["Mangler opplysninger", "feil", `${f.periode}. Frist ${dato(f.frist)}`] : ["Klar til bekreftelse", "venter", `${f.periode}. Frist ${dato(f.frist)}`];
+  const bok = r.bok === "ok" ? ["I orden", "ok", ""] : r.bok === "avvik" ? ["Avvik mot Br\xF8nn\xF8ysund", "feil", ""] : ["Mangler", "feil", ""];
+  const gfAar = r.gf ? Number(String(r.gf).slice(0, 4)) : null;
+  const gf2 = gfAar === aar ? ["Holdt", "ok", dato(r.gf)] : stiftetAar === aar ? ["F\xF8rste gang neste \xE5r", "noytral", ""] : !etterJuni ? ["Frist 30. juni", "venter", r.gf ? `Sist ${dato(r.gf)}` : ""] : ["Ikke registrert", "feil", "Fristen var 30. juni"];
+  const sist = r.arsregnskap == null ? null : Number(r.arsregnskap);
+  const regnskap = stiftetAar != null && stiftetAar >= aar ? ["Ikke aktuelt enn\xE5", "noytral", ""] : sist != null && sist >= aar - 1 ? ["Levert", "ok", `For ${sist}`] : !etterJuli && (sist >= aar - 2 || stiftetAar === aar - 1) ? ["Frist 31. juli", "venter", sist ? `Sist levert for ${sist}` : "F\xF8rste regnskap"] : ["Mangler", "feil", sist ? `Sist levert for ${sist}` : "Ingen levert"];
+  return { oppgave, bok, gf: gf2, regnskap, rode: [oppgave, bok, gf2, regnskap].filter((x) => x[1] === "feil").length };
+}
+function portefolje({ meg: meg2, rader, idag: idag2 = /* @__PURE__ */ new Date() }) {
+  const alle = rader.map((r) => ({ r, s: portefoljeStatus(r, idag2) }));
+  const rode = alle.filter((x) => x.s.rode).length, signer = rader.reduce((n, r) => n + Number(r.min_tur ?? 0), 0);
+  const celle = (etikett, [tekst2, type, under]) => `<td data-etikett="${e(etikett)}">${chip(tekst2, type)}${under ? `<div class="dempet">${e(under)}</div>` : ""}</td>`;
+  const overskrift = !rader.length ? "Du har ingen selskaper enn\xE5" : rode ? `${flertall(rode, "selskap", "selskaper")} har noe som m\xE5 ordnes` : "Ingenting er fors\xF8mt";
+  return `${testbanner()}${enkelTopp(meg2)}<main class="innhold">
+<div class="tittelrad"><div><p class="dempet"><a href="#/selskaper">Mine selskaper</a></p><h1>${e(overskrift)}</h1><p class="dempet">${e(flertall(rader.length, "selskap", "selskaper"))}.${signer ? ` ${e(flertall(signer, "dokument venter", "dokumenter venter"))} p\xE5 din signatur.` : ""}</p></div></div>
+${rader.length ? `<div class="kort rull"><table class="t stabel" style="min-width: 1040px">
+<thead><tr><th scope="col" style="width: 22%">Selskap</th><th scope="col" style="width: 17%">Aksjon\xE6rregisteroppgaven</th><th scope="col" style="width: 14%">Aksjeeierbok</th><th scope="col" style="width: 14%">Generalforsamling ${idag2.getFullYear()}</th><th scope="col" style="width: 13%">\xC5rsregnskap</th><th scope="col" style="width: 10%">Neste styrem\xF8te</th><th scope="col" style="width: 10%">Signering</th></tr></thead>
+<tbody>${alle.map(({ r, s }) => `<tr><th scope="row"><a class="selskapslenke" href="#/selskap/${e(r.id)}">${e(r.navn)}</a><div class="dempet normal">${e(orgnr3(r.orgnr))}</div></th>
+${celle("Aksjon\xE6rregisteroppgaven", s.oppgave)}${celle("Aksjeeierbok", s.bok)}${celle(`Generalforsamling ${idag2.getFullYear()}`, s.gf)}${celle("\xC5rsregnskap", s.regnskap)}
+<td data-etikett="Neste styrem\xF8te">${r.neste_mote ? e(dato(r.neste_mote)) : '<span class="dempet">Ikke planlagt</span>'}</td>
+<td data-etikett="Signering">${Number(r.min_tur) ? `<a href="#/selskap/${e(r.id)}/signering">${e(flertall(Number(r.min_tur), "venter", "venter"))} p\xE5 deg</a>` : Number(r.til_signering) ? `${e(r.til_signering)} ute til signering` : '<span class="dempet">Ingenting</span>'}</td></tr>`).join("")}</tbody></table></div>
+<p class="dempet fot">\xC5rsregnskapet er det Regnskapsregisteret sist har mottatt. Generalforsamlingen vises som holdt n\xE5r protokollen er signert eller lastet opp i Styrbord. \xABLevert\xBB p\xE5 aksjon\xE6rregisteroppgaven betyr at den er sendt herfra, eller at noen med myndighet har bekreftet at den er levert fra et annet system.</p>` : ""}
 </main>`;
 }
 function frister(o, iDag = /* @__PURE__ */ new Date()) {
@@ -773,7 +824,20 @@ function frister(o, iDag = /* @__PURE__ */ new Date()) {
     { dato: neste(7, 31), tekst: "\xC5rsregnskap til Regnskapsregisteret" }
   ].sort((a, b) => a.dato - b.dato);
 }
-function selskap({ meg: meg2, o, iDag = /* @__PURE__ */ new Date() }) {
+function komIGang(o, s, base) {
+  if (!s) return "";
+  const punkt = [
+    [s.bok, "Legg inn aksjon\xE6rene", s.bok ? "Aksjeeierboken er opprettet." : "Lim inn listen fra et regneark, eller velg filen. Uten aksjeeierboken kan ikke portalen fylle ut aksjon\xE6rregisteroppgaven.", s.kan_redigere ? ["aksjeeierbok", "Legg inn"] : null],
+    [s.moter > 0, "Sett opp \xE5rets m\xF8ter", s.moter ? `${flertall(s.moter, "m\xF8te", "m\xF8ter")} er planlagt i \xE5r.` : "Portalen foresl\xE5r datoer ut fra hvor mange eiere selskapet har.", o.i_styret ? ["moter/styre", "\xC5pne m\xF8tekalenderen"] : null],
+    [s.styre > 0 && s.styre_inne >= s.styre, "Inviter styret og daglig leder", `${s.styre_inne} av ${s.styre} har tilgang.${s.invitert ? ` ${flertall(s.invitert, "invitasjon venter", "invitasjoner venter")} p\xE5 svar.` : ""}`, o.kan_invitere ? ["personer", "Inviter"] : null],
+    [s.arkiv > 0, "Last opp tidligere protokoller", s.arkiv ? `${flertall(s.arkiv, "dokument", "dokumenter")} er lastet opp.` : "Da finner styret og eierne alt p\xE5 ett sted.", s.kan_redigere ? ["arkiv", "Last opp"] : null]
+  ];
+  const gjort = punkt.filter((x) => x[0]).length;
+  if (gjort === punkt.length) return "";
+  return `<section><div class="seksjonstopp"><h2>Kom i gang</h2><span class="dempet">${gjort} av ${punkt.length} er gjort</span></div>
+<ol class="kig kort">${punkt.map(([ok2, tittel, tekst2, lenke]) => `<li class="${ok2 ? "gjort" : ""}"><span class="kig-merke" aria-hidden="true">${ok2 ? "\u2713" : ""}</span><div class="kig-tekst"><strong>${e(tittel)}</strong><span class="skjult">${ok2 ? " (gjort)" : " (gjenst\xE5r)"}</span><div class="dempet">${e(tekst2)}</div></div>${!ok2 && lenke ? `<a class="knapp sekundar" href="${base}/${lenke[0]}">${e(lenke[1])}</a>` : ""}</li>`).join("")}</ol></section>`;
+}
+function selskap({ meg: meg2, o, iDag = /* @__PURE__ */ new Date(), start: start2 = null }) {
   const base = `#/selskap/${e(o.id)}`;
   const navn = (type) => o.roller.filter((r) => r.type === type).map((r) => r.navn);
   const styre = [...navn("styreleder").map((n) => `${n} (leder)`), ...navn("styremedlem")];
@@ -823,10 +887,11 @@ function selskap({ meg: meg2, o, iDag = /* @__PURE__ */ new Date() }) {
 <div class="tittelrad"><div><h1>${e(o.navn)}</h1><p class="dempet">Org.nr. ${e(orgnr3(o.orgnr))}.${hentet ? ` Hentet fra Br\xF8nn\xF8ysundregistrene ${e(`${hentet.getDate()}. ${MND2[hentet.getMonth()]} ${hentet.getFullYear()}`)} kl. ${String(hentet.getHours()).padStart(2, "0")}.${String(hentet.getMinutes()).padStart(2, "0")}` : ""}</p></div></div>
 ${alvor.map((a) => `<p class="alvor" role="alert">${e(a)}</p>`).join("")}
 ${banner}
+${komIGang(o, start2, base)}
 <section><h2>Status p\xE5 selskapet</h2>
-<div class="kort rull"><table class="t" style="min-width: 720px">
+<div class="kort rull"><table class="t stabel" style="min-width: 720px">
 <thead><tr><th scope="col" style="width: 26%">Omr\xE5de</th><th scope="col" style="width: 46%">N\xE5</th><th scope="col" style="width: 28%">Status</th></tr></thead>
-<tbody>${rader.map(([omr, sti, na, [tekst2, type], detalj]) => `<tr><th scope="row">${sti ? `<a href="${base}/${sti}">${e(omr)}</a>` : e(omr)}</th><td>${e(na)}${detalj ? `<div class="dempet">${e(detalj)}</div>` : ""}</td><td>${chip(tekst2, type)}</td></tr>`).join("")}</tbody></table></div></section>
+<tbody>${rader.map(([omr, sti, na, [tekst2, type], detalj]) => `<tr><th scope="row">${sti ? `<a href="${base}/${sti}">${e(omr)}</a>` : e(omr)}</th><td data-etikett="N\xE5"><span>${e(na)}</span>${detalj ? `<div class="dempet">${e(detalj)}</div>` : ""}</td><td data-etikett="Status">${chip(tekst2, type)}</td></tr>`).join("")}</tbody></table></div></section>
 <section><h2>Frister fremover</h2>
 <ol class="frister">${frister(o, iDag).map((f) => `<li><div class="frist-dato">${e(dato(f.dato))}</div>${f.sti ? `<a href="${base}/${f.sti}">${e(f.tekst)}</a>` : `<div class="morkdempet">${e(f.tekst)}</div>`}</li>`).join("")}</ol></section>
 </main>`;
@@ -835,20 +900,47 @@ var kr2 = (v) => `${tall(v)} kr`;
 function hendelseTekst(h) {
   const n = h.antall ? flertall(Number(h.antall), "aksje", "aksjer") : "";
   const nr = h.fra_nr ? ` (nr. ${h.fra_nr === h.til_nr ? h.fra_nr : `${h.fra_nr}\u2013${h.til_nr}`})` : "";
+  if (h.type === "stiftelse" && h.apningsbalanse) return ["\xC5pningsbalanse", `${n} lagt inn fra liste, fordelt p\xE5 ${(h.tegnere ?? []).join(", ")}`];
   if (h.type === "stiftelse") return ["Stiftelse", `${n} tegnet av ${(h.tegnere ?? []).join(", ")}`];
   if (h.type === "overdragelse") return ["Overdragelse", `${n}${nr} fra ${h.fra} til ${h.til}${h.vederlag ? `, vederlag ${kr2(h.vederlag)}` : ""}`];
   if (h.type === "kapitalforhoyelse") return ["Kapitalforh\xF8yelse", `${n}${nr} tegnet av ${(h.tegnere ?? []).join(", ")}${h.tegningskurs ? `, tegningskurs ${kr2(h.tegningskurs)} per aksje` : ""}`];
   if (h.type === "utbytte") return ["Utbytte", `${kr2(h.belop_per_aksje)} per aksje`];
   return [h.type, ""];
 }
-function aksjeeierbok({ meg: meg2, o, bok, feil = null, melding = null }) {
+function bokImport(bok, imp, feil) {
+  const r = imp.rader ?? null, sum = (r ?? []).reduce((n, x) => n + x.antall, 0), reg = bok.register_aksjer == null ? null : Number(bok.register_aksjer);
+  const stemmer = reg == null || sum === reg, klar = r && r.length && !imp.feil.length && stemmer;
+  let nr = 1;
+  return `<section><h2>Opprett aksjeeierboken</h2>
+${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
+<form class="skjema kort" data-skjema="bok-import"><fieldset><legend>Aksjon\xE6rene</legend>
+<p>Lim inn listen fra et regneark, eller velg filen. \xC9n linje per aksjon\xE6r: navn, f\xF8dselsdato eller organisasjonsnummer, og antall aksjer. Ervervsdato kan v\xE6re med.</p>
+<label class="felt smalt"><span>Datoen listen gjelder for</span><input name="dato" type="date" required value="${e(imp.dato ?? "")}"></label>
+<label class="felt"><span>Lim inn her</span><textarea name="tekst" rows="6" spellcheck="false" placeholder="Navn&#9;F\xF8dselsdato eller org.nr.&#9;Antall">${e(imp.tekst ?? "")}</textarea></label>
+<label class="felt"><span>Eller velg en fil (.xlsx eller .csv)</span><input name="fil" type="file" accept=".xlsx,.csv,.txt"></label>
+<p class="dempet">Listen leses i nettleseren din. St\xE5r det f\xF8dselsnummer i listen, brukes det bare til \xE5 finne f\xF8dselsdatoen. Nummeret lagres ikke.</p>
+<div><button class="knapp ${r ? "sekundar" : "primar"}">${r ? "Les listen p\xE5 nytt" : "Se over listen"}</button></div></fieldset></form>
+${r ? `<div id="bokforslag"><h3>Se over f\xF8r boken opprettes</h3>
+${imp.feil.length ? `<div class="alvor" role="alert"><p>${e(flertall(imp.feil.length, "linje kunne ikke brukes", "linjer kunne ikke brukes"))}. Rett ${imp.feil.length === 1 ? "den" : "dem"} i listen, og les listen p\xE5 nytt.</p><ul>${imp.feil.map((f) => `<li>Linje ${e(f.linje)}: ${e(f.tekst)}</li>`).join("")}</ul></div>` : ""}
+${r.length ? `<div class="kort rull"><table class="t stabel" style="min-width: 720px">
+<thead><tr><th scope="col" style="width: 34%">Aksjon\xE6r</th><th scope="col" style="width: 22%">F\xF8dselsdato eller org.nr.</th><th scope="col" class="hoyre" style="width: 12%">Antall</th><th scope="col" style="width: 16%">Aksjenummer</th><th scope="col" style="width: 16%">Ervervet</th></tr></thead>
+<tbody>${r.map((x) => {
+    const fra = nr;
+    nr += x.antall;
+    return `<tr><th scope="row">${e(x.navn)}</th><td data-etikett="${x.orgnr ? "Org.nr." : "F\xF8dselsdato"}"><span>${x.orgnr ? e(orgnr3(x.orgnr)) : e(dato(x.fodselsdato))}</span></td><td class="hoyre" data-etikett="Antall"><span>${e(tall(x.antall))}</span></td><td data-etikett="Aksjenummer"><span>${fra === nr - 1 ? fra : `${fra}\u2013${nr - 1}`}</span></td><td data-etikett="Ervervet"><span>${e(dato(x.ervervet ?? imp.dato))}</span></td></tr>`;
+  }).join("")}</tbody></table></div>
+<p>${chip(stemmer ? reg == null ? "Antallet er ikke kontrollert" : "Stemmer med Foretaksregisteret" : "Stemmer ikke", stemmer && reg != null ? "ok" : stemmer ? "venter" : "feil")} Listen har ${e(flertall(sum, "aksje", "aksjer"))}.${reg == null ? " Portalen har ikke antallet fra Foretaksregisteret." : ` Foretaksregisteret har ${e(tall(reg))}.`}</p>
+<form data-skjema="bok-opprett"><button class="knapp primar"${klar ? "" : " disabled"}>Opprett aksjeeierboken</button>
+<p class="dempet">Aksjene nummereres fortl\xF8pende i rekkef\xF8lgen over. Etterp\xE5 endres boken bare gjennom f\xF8ringer.</p></form>` : '<div class="kort tomt"><p>Fant ingen aksjon\xE6rer i listen.</p></div>'}</div>` : ""}</section>`;
+}
+function aksjeeierbok({ meg: meg2, o, bok, feil = null, melding = null, imp = {} }) {
   const avvik = bok.kontroll.filter((k) => k.kode !== "tom");
   const tom = !Number(bok.aksjer);
   return `${testbanner()}${toppMeny(meg2, mitt(o), "Aksjeeierbok")}<main class="innhold">
 <div class="tittelrad"><div><h1>Aksjeeierbok</h1><p class="dempet">${e(o.navn)}. ${tom ? "Ikke opprettet enn\xE5." : `${e(flertall(Number(bok.aksjer), "aksje", "aksjer"))} \xE0 ${e(kr2(bok.palydende))}, fordelt p\xE5 ${e(flertall(bok.eiere.length, "eier", "eiere"))}.`}</p></div>
 ${tom ? "" : avvik.length ? chip("Avvik mot Br\xF8nn\xF8ysund", "feil") : chip("Stemmer med Foretaksregisteret", "ok")}</div>
 ${avvik.map((k) => `<p class="alvor" role="alert">${e(k.tekst)}. Avviket forsvinner n\xE5r endringen er registrert i Foretaksregisteret.</p>`).join("")}
-${tom ? `<div class="kort tomt"><p>Aksjeeierboken er ikke opprettet. Portalen kan ikke fylle ut aksjon\xE6rregisteroppgaven f\xF8r den finnes.</p></div>` : `<section><h2>Aksjon\xE6rer i dag</h2>
+${tom ? bok.kan_redigere ? bokImport(bok, imp, feil) : `<div class="kort tomt"><p>Aksjeeierboken er ikke opprettet. Portalen kan ikke fylle ut aksjon\xE6rregisteroppgaven f\xF8r den finnes.</p></div>` : `${melding && !bok.kan_redigere ? `<p class="kort resultat" role="status">${e(melding)}</p>` : ""}<section><h2>Aksjon\xE6rer i dag</h2>
 <div class="kort rull"><table class="t" style="min-width: 760px">
 <thead><tr><th scope="col" style="width: 34%">Aksjon\xE6r</th><th scope="col" style="width: 24%">Aksjenummer</th><th scope="col" class="hoyre" style="width: 12%">Antall</th><th scope="col" class="hoyre" style="width: 12%">Andel</th><th scope="col" style="width: 18%">Eier siden</th></tr></thead>
 <tbody>${bok.eiere.map((a) => `<tr><th scope="row">${e(a.navn)}<div class="dempet normal">${a.type === "selskap" ? `Org.nr. ${e(orgnr3(a.orgnr))}` : "Privatperson"}</div></th><td>${e(a.aksjenummer)}</td><td class="hoyre">${e(tall(a.antall))}</td><td class="hoyre">${e(String(Number(a.andel)).replace(".", ","))} %</td><td>${e(dato(a.forste_erverv))}</td></tr>`).join("")}</tbody></table></div></section>
@@ -1061,7 +1153,7 @@ ${melding ? `<p class="varsel-info" role="status">${e(melding)}</p>` : ""}${invi
 <section><h2>Roller i selskapet</h2>
 <div class="kort rull"><table class="t" style="min-width: 680px">
 <thead><tr><th scope="col" style="width: 32%">Navn</th><th scope="col" style="width: 24%">Rolle</th><th scope="col" style="width: 44%">Rettigheter i portalen</th></tr></thead>
-<tbody>${t.roller.map((r) => `<tr><th scope="row">${e(r.navn)}</th><td>${e(ROLLE[r.type] ?? r.type)}</td><td>${r.niva ? e(NIVA[r.niva]) : "Ingen, rollen holdes av et foretak"}${r.niva && !r.innlogget ? '<div class="dempet">Har ikke logget inn enn\xE5</div>' : ""}</td></tr>`).join("")}</tbody></table></div></section>
+<tbody>${t.roller.map((r) => `<tr><th scope="row">${e(r.navn)}</th><td>${e(ROLLE[r.type] ?? r.type)}</td><td>${r.niva ? e(NIVA[r.niva]) : "Ingen, rollen holdes av et foretak"}${r.niva && !r.innlogget ? '<div class="dempet">Har ikke logget inn enn\xE5</div>' : r.niva && r.bekreftet === false ? '<div class="dempet">Har logget inn, men er ikke bekreftet for selskapet. Send en invitasjon.</div>' : ""}</td></tr>`).join("")}</tbody></table></div></section>
 <section><h2>Fullmakter til regnskapsbyr\xE5</h2>
 ${aktive.length ? `<div class="kort rull"><table class="t" style="min-width: 820px">
 <thead><tr><th scope="col" style="width: 26%">Byr\xE5</th><th scope="col" style="width: 26%">Gjelder</th><th scope="col" style="width: 22%">Hva byr\xE5et kan</th><th scope="col" style="width: 16%">Gitt av</th><th scope="col" style="width: 10%"><span class="skjult">Handling</span></th></tr></thead>
@@ -2301,6 +2393,180 @@ async function docxTilTekst(bytes, pakkUt2) {
     p += 46 + nl + el + kl2;
   }
   throw new Error("Fant ingen tekst i Word-dokumentet.");
+}
+
+// src/regneark.mjs
+var xmlTekst = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&amp;/g, "&");
+async function zipFiler(bytes, pakkUt2, onsket) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let slutt = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 66e3); i--) if (v.getUint32(i, true) === 101010256) {
+    slutt = i;
+    break;
+  }
+  if (slutt < 0) throw new Error("Filen er ikke et gyldig Excel-ark.");
+  let p = v.getUint32(slutt + 16, true);
+  const antall = v.getUint16(slutt + 10, true), ut = {};
+  for (let n = 0; n < antall && p + 46 <= b.length; n++) {
+    if (v.getUint32(p, true) !== 33639248) break;
+    const metode = v.getUint16(p + 10, true), pakket = v.getUint32(p + 20, true), upakket = v.getUint32(p + 24, true);
+    const [nl, el, kl2] = [v.getUint16(p + 28, true), v.getUint16(p + 30, true), v.getUint16(p + 32, true)];
+    const navn = new TextDecoder().decode(b.subarray(p + 46, p + 46 + nl));
+    if (onsket(navn)) {
+      if (upakket > 20 * 1024 * 1024) throw new Error("Regnearket er for stort.");
+      const lok = v.getUint32(p + 42, true);
+      const start2 = lok + 30 + v.getUint16(lok + 26, true) + v.getUint16(lok + 28, true);
+      const data = b.subarray(start2, start2 + pakket);
+      if (metode !== 0 && metode !== 8) throw new Error("Regnearket kunne ikke pakkes ut.");
+      ut[navn] = new TextDecoder().decode(metode === 0 ? data : await pakkUt2(data));
+    }
+    p += 46 + nl + el + kl2;
+  }
+  return ut;
+}
+var kolonne = (ref) => {
+  let n = 0;
+  for (const c of ref.replace(/[^A-Z]/g, "")) n = n * 26 + (c.charCodeAt(0) - 64);
+  return n - 1;
+};
+var excelDato = (n) => new Date(Math.round((n - 25569) * 864e5)).toISOString().slice(0, 10);
+async function xlsxTilRader(bytes, pakkUt2) {
+  const filer = await zipFiler(bytes, pakkUt2, (n) => n === "xl/sharedStrings.xml" || n === "xl/styles.xml" || /^xl\/worksheets\/sheet\d+\.xml$/.test(n));
+  const ark = Object.keys(filer).filter((n) => n.startsWith("xl/worksheets/")).sort((a, b) => parseInt(a.match(/\d+/)[0], 10) - parseInt(b.match(/\d+/)[0], 10))[0];
+  if (!ark) throw new Error("Fant ikke noe ark i filen.");
+  const delte = [...(filer["xl/sharedStrings.xml"] ?? "").matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => xmlTekst(m[1].replace(/<rPh\b[\s\S]*?<\/rPh>/g, "")));
+  const stil = filer["xl/styles.xml"] ?? "";
+  const egne = Object.fromEntries([...stil.matchAll(/<numFmt\b[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  const xfs = [...(stil.match(/<cellXfs\b[\s\S]*?<\/cellXfs>/)?.[0] ?? "").matchAll(/<xf\b[^>]*>/g)].map((m) => m[0].match(/numFmtId="(\d+)"/)?.[1] ?? "0");
+  const erDato = (s) => {
+    const id = xfs[+s];
+    if (id == null) return false;
+    if (+id >= 14 && +id <= 22) return true;
+    const f = egne[id];
+    return Boolean(f) && /[dy]/i.test(f.replace(/\[[^\]]*\]|"[^"]*"/g, ""));
+  };
+  const rader = [];
+  for (const r of filer[ark].matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    const rad = [];
+    for (const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const a = c[1], inn = c[2] ?? "";
+      const ref = a.match(/\br="([A-Z]+\d+)"/)?.[1], t = a.match(/\bt="(\w+)"/)?.[1], s = a.match(/\bs="(\d+)"/)?.[1];
+      const v = inn.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+      let verdi = "";
+      if (t === "s") verdi = delte[+v] ?? "";
+      else if (t === "inlineStr") verdi = xmlTekst(inn);
+      else if (v != null) verdi = s != null && erDato(s) && /^\d+(\.\d+)?$/.test(v) ? excelDato(+v) : xmlTekst(v);
+      rad[ref ? kolonne(ref) : rad.length] = verdi.trim();
+    }
+    if (rad.some((x) => x)) rader.push(Array.from(rad, (x) => x ?? ""));
+    if (rader.length > 2e3) throw new Error("Arket har for mange rader.");
+  }
+  return rader;
+}
+function tekstTilRader(tekst2) {
+  const t = String(tekst2 ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const skille = t.includes("	") ? "	" : t.includes(";") ? ";" : ",";
+  const rader = [];
+  let rad = [], celle = "", iSitat = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (iSitat) {
+      if (c === '"' && t[i + 1] === '"') {
+        celle += '"';
+        i++;
+      } else if (c === '"') iSitat = false;
+      else celle += c;
+    } else if (c === '"' && celle === "") iSitat = true;
+    else if (c === skille) {
+      rad.push(celle.trim());
+      celle = "";
+    } else if (c === "\n") {
+      rad.push(celle.trim());
+      if (rad.some((x) => x)) rader.push(rad);
+      rad = [];
+      celle = "";
+    } else celle += c;
+  }
+  rad.push(celle.trim());
+  if (rad.some((x) => x)) rader.push(rad);
+  return rader;
+}
+var sifre = (s) => String(s).replace(/[\s.\u00A0]/g, "");
+var gyldigDato = (y, m, d) => {
+  const x = new Date(Date.UTC(y, m - 1, d));
+  return x.getUTCFullYear() === y && x.getUTCMonth() === m - 1 && x.getUTCDate() === d;
+};
+var iso4 = (y, m, d) => `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+function lesDato(s) {
+  const t = String(s ?? "").trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return gyldigDato(+m[1], +m[2], +m[3]) ? iso4(+m[1], +m[2], +m[3]) : null;
+  m = t.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+  if (m) return gyldigDato(+m[3], +m[2], +m[1]) ? iso4(+m[3], +m[2], +m[1]) : null;
+  return null;
+}
+function fodselsdatoFraNummer(nr) {
+  const s = sifre(nr);
+  if (!/^\d{11}$/.test(s)) return null;
+  let d = +s.slice(0, 2);
+  const m0 = +s.slice(2, 4), yy = +s.slice(4, 6), ind = +s.slice(6, 9);
+  if (d > 40) d -= 40;
+  const m = m0 > 80 ? m0 - 80 : m0 > 40 ? m0 - 40 : m0;
+  let aar = null;
+  if (ind <= 499) aar = 1900 + yy;
+  else if (ind <= 749 && yy >= 54) aar = 1800 + yy;
+  else if (yy <= 39) aar = 2e3 + yy;
+  else if (ind >= 900) aar = 1900 + yy;
+  return aar && gyldigDato(aar, m, d) ? iso4(aar, m, d) : null;
+}
+var FELT = [
+  ["navn", /^(navn|aksjon[æa]r|eier|aksjeeier|name)/i],
+  ["fodt", /(f[øo]dsels|f[øo]dt|fnr|personnummer|birth)/i],
+  ["orgnr", /(org\.?\s*nr|organisasjons|orgnummer)/i],
+  ["antall", /(antall|aksjer|beholdning|shares)/i],
+  ["ervervet", /(ervervet|ervervs|eier siden|kj[øo]pt|anskaff)/i]
+];
+function tolkAksjonaerliste(rader) {
+  const ut = { rader: [], feil: [] };
+  if (!rader?.length) return ut;
+  const hode = rader[0].map((c) => FELT.find(([, re]) => re.test(c))?.[0] ?? null);
+  const harHode = hode.filter(Boolean).length >= 2 && !rader[0].some((c) => /^\d[\d\s.]*$/.test(c) && sifre(c).length > 0);
+  const start2 = harHode ? 1 : 0;
+  for (let i = start2; i < rader.length; i++) {
+    const rad = rader[i], linje2 = i + 1, a = { linje: linje2 };
+    const sett = (felt, verdi) => {
+      if (a[felt] == null && verdi != null && verdi !== "") a[felt] = verdi;
+    };
+    rad.forEach((celle, k) => {
+      const c = String(celle ?? "").trim();
+      if (!c) return;
+      const s = sifre(c), tall4 = /^\d[\d\s.\u00A0]*$/.test(c);
+      const felt = harHode ? hode[k] : null;
+      if (felt === "navn") return sett("navn", c);
+      if (felt === "orgnr") return sett("orgnr", s);
+      if (felt === "antall") return sett("antall", s.replace(/,0+$/, ""));
+      if (felt === "ervervet") return sett("ervervet", lesDato(c) ?? c);
+      if (felt === "fodt") return sett("fodselsdato", lesDato(c) ?? fodselsdatoFraNummer(c) ?? (/^\d{9}$/.test(s) ? null : c)) ?? (/^\d{9}$/.test(s) && sett("orgnr", s));
+      const d = lesDato(c);
+      if (d) return a.fodselsdato == null && a.orgnr == null ? sett("fodselsdato", d) : sett("ervervet", d);
+      if (tall4 && s.length === 11 && fodselsdatoFraNummer(s)) return sett("fodselsdato", fodselsdatoFraNummer(s));
+      if (tall4 && s.length === 9 && a.orgnr == null && a.fodselsdato == null) return sett("orgnr", s);
+      if (tall4) return sett("antall", s);
+      return sett("navn", c);
+    });
+    if (!a.navn && a.antall == null) continue;
+    if (/^(sum|totalt?|i alt)\b/i.test(a.navn ?? "")) continue;
+    const mangler2 = [];
+    if (!a.navn) mangler2.push("navn mangler");
+    if (a.antall == null || !/^\d+$/.test(a.antall) || +a.antall < 1) mangler2.push("antall aksjer mangler eller er ikke et helt tall");
+    if (a.orgnr != null && !/^\d{9}$/.test(a.orgnr)) mangler2.push("organisasjonsnummeret m\xE5 ha ni sifre");
+    if (a.orgnr == null && (a.fodselsdato == null || !/^\d{4}-\d{2}-\d{2}$/.test(a.fodselsdato))) mangler2.push("f\xF8dselsdato (med fire sifre i \xE5rstallet) eller organisasjonsnummer mangler");
+    if (a.ervervet != null && !/^\d{4}-\d{2}-\d{2}$/.test(a.ervervet)) mangler2.push("ervervsdatoen er ikke en dato");
+    if (mangler2.length) ut.feil.push({ linje: linje2, tekst: `${a.navn ? `${a.navn}: ` : ""}${mangler2.join(", ")}` });
+    else ut.rader.push({ linje: linje2, navn: a.navn, ...a.orgnr != null ? { orgnr: a.orgnr } : { fodselsdato: a.fodselsdato }, antall: +a.antall, ...a.ervervet ? { ervervet: a.ervervet } : {} });
+  }
+  return ut;
 }
 
 // src/brreg.mjs
@@ -3879,6 +4145,292 @@ var abonnement_default = "-- Styrbord: abonnement per selskap og modul.\n-- Sels
 // supabase/migrations/0025_signatarstatus.sql
 var signatarstatus_default = "-- Styrbord: signeringslisten viser hvem som har signert og hvem som gjenst\xE5r, med fullt navn.\n-- Styreleder og daglig leder f\xE5r ogs\xE5 e-post og mobil til dem som gjenst\xE5r, s\xE5 de kan purre.\n-- Andre f\xE5r bare navnene: kontaktopplysninger deles ikke med alle som har tilgang til selskapet.\n\ncreate or replace function selskap_dokumenter(p_selskap uuid) returns jsonb language sql stable as $$\n  select jsonb_build_object(\n    'kan_redigere', kan_redigere(p_selskap),\n    'kan_purre', er_admin(p_selskap),\n    'kan_signere', coalesce((select jsonb_agg(jsonb_build_object('person_id', p.id, 'navn', p.navn, 'rolle', r.type) order by r.type, p.navn)\n        from (select distinct on (person_id) person_id, type from rolle where selskap_id = p_selskap and gyldig_til is null and person_id is not null order by person_id, type) r\n        join person p on p.id = r.person_id), '[]'),\n    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', d.id, 'type', d.type, 'organ', d.organ,\n        'inviterte', coalesce((select jsonb_agg(i.navn order by i.navn) from invitasjon_venter(d.id) i), '[]'), 'tittel', d.tittel, 'status', d.status, 'opprettet', d.opprettet, 'sendt_tid', d.sendt_tid, 'signert_tid', d.signert_tid,\n        'min_tur', d.status = 'til_signering' and exists (select 1 from signatar s where s.dokument_id = d.id and s.person_id = min_person_id())\n                   and not exists (select 1 from signatur g where g.dokument_id = d.id and g.person_id = min_person_id()),\n        'signatarer', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode,\n              'meg', case when p.id = min_person_id() then true end,\n              'epost', case when g.person_id is null and d.status = 'til_signering' and er_admin(p_selskap) then p.epost end,\n              'mobil', case when g.person_id is null and d.status = 'til_signering' and er_admin(p_selskap) then p.mobil end)) order by p.navn)\n            from signatar s join person p on p.id = s.person_id left join signatur g on g.dokument_id = s.dokument_id and g.person_id = s.person_id\n            where s.dokument_id = d.id), '[]')) order by d.opprettet desc)\n      from dokument d where d.selskap_id = p_selskap), '[]'))\n$$;\n";
 
+// supabase/migrations/0026_identitet.sql
+var identitet_default = "-- 0026: Identitet avgj\xF8res ikke lenger av navn og f\xF8dselsdato alene (funn 2 i gjennomgangen, test E1).\n-- \xC5pne data fra Enhetsregisteret gir bare navn og f\xF8dselsdato. BankID-innloggingen gir det samme. To personer kan ha begge like.\n-- En innlogging f\xE5r derfor ingen rettigheter av en rolle eller en aksjepost f\xF8r identiteten er bekreftet for det selskapet:\n--   1. invitasjon fra en som allerede har tilgang (kode sendt til adressen den inviterende oppga),\n--   2. selskapets godkjenning av Styrbord i Altinn, for den som ba om den,\n--   3. leverand\xF8ren, for h\xE5nd, til Altinn-l\xF8pet er p\xE5 plass.\n-- Samme migrering lukker D3, D4 (filnavn) og A10 (kontaktopplysninger).\n\ncreate table identitet_godkjent (\n  auth_user_id uuid not null,\n  selskap_id uuid references selskap on delete cascade,\n  grunnlag text not null check (grunnlag in ('invitasjon', 'altinn', 'leverandor', 'test')),\n  godkjent_av uuid references person,\n  tid timestamptz not null default now(),\n  -- Uten selskap gjelder godkjenningen alle selskaper. Det finnes bare i testdatabasen.\n  check (selskap_id is not null or grunnlag = 'test')\n);\ncreate unique index identitet_godkjent_unik on identitet_godkjent (auth_user_id, coalesce(selskap_id, '00000000-0000-0000-0000-000000000000'::uuid));\nalter table identitet_godkjent enable row level security;\nrevoke all on identitet_godkjent from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on identitet_godkjent from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on identitet_godkjent from authenticated; end if;\nend $$;\n\ncreate function identitet_ok(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select auth.uid() is not null and exists (\n    select 1 from identitet_godkjent g where g.auth_user_id = auth.uid() and (g.selskap_id = p_selskap or g.selskap_id is null))\n$$;\n\n-- Rollene ligger n\xE5 i rolle_register. Alt som sp\xF8r etter \xABrolle\xBB, f\xE5r en visning der den innloggedes egne roller\n-- bare er med n\xE5r identiteten er bekreftet for selskapet. Da gjelder sperren alle steder som bruker roller, ogs\xE5 nye.\nalter table rolle rename to rolle_register;\ncreate view rolle with (security_invoker = true) as\n  select * from rolle_register r\n   where r.person_id is null or r.person_id is distinct from min_person_id() or identitet_ok(r.selskap_id);\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on rolle from anon; grant select on rolle to anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on rolle from authenticated; grant select on rolle to authenticated; end if;\n  if exists (select 1 from pg_roles where rolname = 'service_role') then grant all on rolle to service_role; end if;\nend $$;\n\n-- Regelen for signatur var lagret med direkte pekere til tabellen. Den lages p\xE5 nytt, s\xE5 den f\xF8lger visningen.\ndrop policy signer on signatur;\ncreate policy signer on signatur for insert to authenticated with check (\n  person_id = min_person_id()\n  and exists (select 1 from dokument d join rolle r on r.selskap_id = d.selskap_id\n              where d.id = signatur.dokument_id and d.status = 'til_signering'\n                and r.person_id = min_person_id() and r.gyldig_til is null));\n\n-- Aksjon\xE6r: som f\xF8r, men den innloggedes egen post teller bare n\xE5r identiteten er bekreftet for selskapet posten st\xE5r i.\ncreate or replace function er_aksjonaer(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  with recursive eier(orgnr, person_id, selskap_id, dybde) as (\n    select a.eier_orgnr, a.person_id, a.selskap_id, 1 from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null\n     where a.selskap_id = p_selskap\n    union\n    select a.eier_orgnr, a.person_id, a.selskap_id, e.dybde + 1\n      from eier e join selskap h on h.orgnr = e.orgnr\n      join aksjonaer a on a.selskap_id = h.id join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null\n     where e.orgnr is not null and e.dybde < 6)\n  select min_person_id() is not null and exists (\n    select 1 from eier e\n     where (e.person_id = min_person_id() and identitet_ok(e.selskap_id))\n        or exists (select 1 from selskap h join rolle r on r.selskap_id = h.id\n                    where h.orgnr = e.orgnr and r.person_id = min_person_id() and r.gyldig_til is null\n                      and r.type in ('styreleder', 'daglig_leder')))\n$$;\n\n-- Det den innloggede st\xE5r oppf\xF8rt med, men ikke har f\xE5tt tilgang til enn\xE5.\ncreate function mine_ventende() returns table (navn text, orgnr text, grunnlag text)\nlanguage sql stable security definer set search_path = public as $$\n  select s.navn, s.orgnr, string_agg(distinct x.grunnlag, ', ' order by x.grunnlag)\n  from (\n    select r.selskap_id, r.type::text as grunnlag from rolle_register r\n     where r.person_id = min_person_id() and r.gyldig_til is null\n    union\n    select a.selskap_id, 'aksjonaer' from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null\n     where a.person_id = min_person_id()) x\n  join selskap s on s.id = x.selskap_id\n  where min_person_id() is not null and not identitet_ok(x.selskap_id)\n  group by s.navn, s.orgnr order by s.navn\n$$;\n\n-- Leverand\xF8ren bekrefter for h\xE5nd. Bare tjeneren kan kalle den.\ncreate function godkjenn_identitet(p_bruker uuid, p_selskap uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_person uuid;\nbegin\n  if p_bruker is null or p_selskap is null then raise exception 'Bruker og selskap m\xE5 oppgis'; end if;\n  select id into v_person from person where auth_user_id = p_bruker;\n  if v_person is null then raise exception 'Brukeren har ikke logget inn'; end if;\n  if not exists (select 1 from rolle_register where selskap_id = p_selskap and person_id = v_person and gyldig_til is null)\n     and not exists (select 1 from aksjonaer where selskap_id = p_selskap and person_id = v_person) then\n    raise exception 'Personen har verken rolle eller aksjer i selskapet';\n  end if;\n  insert into identitet_godkjent (auth_user_id, selskap_id, grunnlag) values (p_bruker, p_selskap, 'leverandor') on conflict do nothing;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (p_selskap, v_person, 'identitet_bekreftet', jsonb_build_object('grunnlag', 'leverandor'));\nend $$;\n\n-- ---------- Invitasjon og Altinn bekrefter identiteten ----------\n-- \xABInnlogget\xBB i forslagene betyr n\xE5 innlogget og bekreftet for selskapet. Den som har logget inn uten \xE5 v\xE6re bekreftet, kan inviteres.\ncreate or replace function invitasjonsforslag(p_selskap uuid)\nreturns table (person_id uuid, navn text, grunnlag text[], innlogget boolean)\nlanguage sql stable security definer set search_path = public as $$\n  select x.person_id, min(pe.navn), array_agg(distinct x.grunnlag order by x.grunnlag), bool_or(exists (select 1 from identitet_godkjent g where g.auth_user_id = pe.auth_user_id and (g.selskap_id = p_selskap or g.selskap_id is null)))\n  from (\n    select r.person_id, r.type::text as grunnlag from rolle r\n     where r.selskap_id = p_selskap and r.gyldig_til is null and r.person_id is not null\n    union\n    select a.person_id, 'aksjonaer' from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null\n     where a.selskap_id = p_selskap and a.person_id is not null) x\n  join person pe on pe.id = x.person_id\n  where kan_invitere(p_selskap) and x.person_id is distinct from min_person_id()\n  group by x.person_id\n$$;\n\ncreate or replace function godta_invitasjon(p_kode text) returns jsonb\nlanguage plpgsql security definer set search_path = public as $$\ndeclare\n  i invitasjon; meg uuid := min_person_id(); pe person;\n  m jsonb := nullif(current_setting('request.jwt.claims', true), '')::jsonb -> 'app_metadata';\n  v_ugyldig constant text := 'Invitasjonen er ikke gyldig lenger. Be om en ny.';\n  v_annen constant text := 'Invitasjonen gjelder en annen person enn den som er logget inn';\nbegin\n  if auth.uid() is null then raise exception 'Du m\xE5 v\xE6re innlogget'; end if;\n  select * into i from invitasjon where kode_sha256 = encode(sha256(convert_to(coalesce(p_kode, ''), 'UTF8')), 'hex') for update;\n  if i.id is null or i.trukket_tid is not null then raise exception '%', v_ugyldig; end if;\n  if i.brukt_tid is not null then\n    if meg is not null and i.brukt_av = meg then return jsonb_strip_nulls(jsonb_build_object('selskap_id', i.selskap_id, 'selskap', (select navn from selskap where id = i.selskap_id), 'dokument_id', i.dokument_id)); end if;\n    raise exception '%', v_ugyldig;\n  end if;\n  if i.utloper <= now() then raise exception '%', v_ugyldig; end if;\n\n  -- F\xF8rste innlogging: personen opprettes eller kobles ut fra navn og f\xF8dselsdato som BankID har bekreftet.\n  if meg is null then\n    if m is null or coalesce(m->>'navn', '') = '' or coalesce(m->>'fodselsdato', '') !~ '^\\d{4}-\\d{2}-\\d{2}$' then raise exception 'Portalen fikk ikke navn og f\xF8dselsdato fra BankID'; end if;\n    if m->>'miljo' is distinct from 'produksjon' and not coalesce(m->>'test_id', '') = any (\n         string_to_array(replace((select verdi from privat.innstilling where navn = 'tillatte_test_id'), ' ', ''), ',')) then\n      raise exception 'Denne testinnloggingen er ikke godkjent enn\xE5';\n    end if;\n    if lower(btrim(m->>'navn')) <> lower(btrim(i.navn)) then raise exception '%', v_annen; end if;\n    meg := knytt_innlogget(auth.uid(), m->>'navn', (m->>'fodselsdato')::date);\n  end if;\n  select * into pe from person where id = meg;\n  if lower(btrim(pe.navn)) <> lower(btrim(i.navn)) then raise exception '%', v_annen; end if;\n\n  -- Invitasjonen gjelder \xE9n bestemt person i registeret eller aksjeeierboken. Samme navn med annen f\xF8dselsdato er en annen person.\n  if i.person_id is not null and i.person_id <> meg then raise exception '%', v_annen; end if;\n\n  if i.grunnlag = 'annet' then\n    -- Lesetilgang gitt av styreleder eller daglig leder. Den som inviterte, m\xE5 fortsatt ha myndigheten.\n    if not exists (select 1 from rolle where selskap_id = i.selskap_id and person_id = i.invitert_av and gyldig_til is null and type in ('styreleder', 'daglig_leder')) then\n      raise exception '%', v_ugyldig;\n    end if;\n    insert into tilgang (selskap_id, person_id, niva, grunnlag, status, godkjent_av, godkjent_tid)\n    values (i.selskap_id, meg, 'leser', 'invitasjon', 'aktiv', i.invitert_av, now())\n    on conflict (selskap_id, person_id) do update set status = 'aktiv', godkjent_av = excluded.godkjent_av, godkjent_tid = now()\n      where tilgang.status <> 'aktiv';\n  end if;\n\n  if i.grunnlag = 'signatar' then\n    -- Bedt om \xE5 signere ett dokument. Gir ingen tilgang til selskapet, bare til dette dokumentet.\n    if not exists (select 1 from rolle where selskap_id = i.selskap_id and person_id = i.invitert_av and gyldig_til is null and type in ('styreleder', 'daglig_leder'))\n       or not exists (select 1 from dokument where id = i.dokument_id and status = 'til_signering') then\n      raise exception '%', v_ugyldig;\n    end if;\n    insert into signatar (dokument_id, person_id, ekstern) values (i.dokument_id, meg, true) on conflict do nothing;\n  end if;\n\n  -- Invitasjonen til en bestemt person i registeret eller aksjeeierboken er en bekreftelse fra en som allerede har tilgang:\n  -- koden er sendt til adressen inviterende oppga, og BankID har bekreftet navnet.\n  if i.person_id is not null and i.grunnlag in ('rolle', 'aksjonaer') then\n    insert into identitet_godkjent (auth_user_id, selskap_id, grunnlag, godkjent_av) values (auth.uid(), i.selskap_id, 'invitasjon', i.invitert_av)\n    on conflict do nothing;\n  end if;\n  update invitasjon set brukt_tid = now(), brukt_av = meg where id = i.id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (i.selskap_id, meg, 'invitasjon_godtatt', jsonb_build_object('invitasjon', i.id));\n  return jsonb_strip_nulls(jsonb_build_object('selskap_id', i.selskap_id, 'selskap', (select navn from selskap where id = i.selskap_id), 'dokument_id', i.dokument_id));\nend $$;\n\ncreate or replace function altinn_registrer_svar(p_selskap uuid, p_status text, p_altinn_id text) returns void\nlanguage plpgsql security definer set search_path = public as $$\nbegin\n  if p_status not in ('godkjent', 'avvist', 'trukket') then raise exception 'Ukjent status fra Altinn'; end if;\n  update altinn_systembruker set status = p_status, altinn_id = coalesce(nullif(btrim(p_altinn_id), ''), altinn_id), avgjort = now()\n   where selskap_id = p_selskap;\n  if not found then raise exception 'Det er ikke bedt om godkjenning for dette selskapet'; end if;\n  -- Godkjenningen i Altinn er gitt av en med myndighet i selskapet. Den som ba om den i Styrbord, regnes da som bekreftet for selskapet.\n  if p_status = 'godkjent' then\n    insert into identitet_godkjent (auth_user_id, selskap_id, grunnlag)\n    select p.auth_user_id, p_selskap, 'altinn' from altinn_systembruker a join person p on p.id = a.bedt_av\n     where a.selskap_id = p_selskap and p.auth_user_id is not null\n    on conflict do nothing;\n  end if;\nend $$;\n\n-- ---------- D3 og D4: filnavnet ----------\ncreate or replace function last_opp_dokument(p_selskap uuid, p_organ dokument_organ, p_tittel text, p_motedato date, p_filnavn text, p_mime text, p_base64 text) returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_id uuid; v_fil bytea; v_endelse text;\n  -- Usynlige tegn og retningstegn fjernes f\xF8rst. De kan f\xE5 et filnavn til \xE5 se ut som noe annet enn det er.\n  v_navn text := left(btrim(regexp_replace(regexp_replace(coalesce(p_filnavn, ''), '[\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]', '', 'g'), '[\\\\/[:cntrl:]]', '_', 'g')), 200);\nbegin\n  if min_person_id() is null or not kan_redigere(p_selskap) then raise exception 'Du har ikke myndighet til \xE5 legge inn dokumenter for selskapet'; end if;\n  if p_organ is null then raise exception 'Velg hvilket organ dokumentet h\xF8rer til'; end if;\n  if p_organ = 'styre' and not i_styret(p_selskap) then raise exception 'Bare styret kan legge inn styredokumenter'; end if;\n  if coalesce(btrim(p_tittel), '') = '' then raise exception 'Dokumentet m\xE5 ha en tittel'; end if;\n  if p_motedato is null then raise exception 'Oppgi m\xF8tedato eller dokumentets dato'; end if;\n  if p_motedato > current_date then raise exception 'Datoen kan ikke v\xE6re fram i tid for et dokument som allerede er signert'; end if;\n  if p_mime not in ('application/pdf', 'image/jpeg', 'image/png') then raise exception 'Bare PDF, JPEG og PNG kan lastes opp'; end if;\n  if length(coalesce(p_base64, '')) > 7200000 then raise exception 'Filen er for stor. Grensen er 5 MB.'; end if;\n  begin v_fil := decode(p_base64, 'base64'); exception when others then raise exception 'Filen kunne ikke leses'; end;\n  if v_fil is null or length(v_fil) = 0 then raise exception 'Filen er tom'; end if;\n  if length(v_fil) > 5242880 then raise exception 'Filen er for stor. Grensen er 5 MB.'; end if;\n  -- Innholdet m\xE5 stemme med filtypen. Det hindrer at noe annet lastes opp under navnet PDF.\n  if (p_mime = 'application/pdf' and substring(v_fil from 1 for 5) <> '\\x255044462d'::bytea)\n     or (p_mime = 'image/jpeg' and substring(v_fil from 1 for 3) <> '\\xffd8ff'::bytea)\n     or (p_mime = 'image/png' and substring(v_fil from 1 for 8) <> '\\x89504e470d0a1a0a'::bytea) then\n    raise exception 'Innholdet i filen stemmer ikke med filtypen';\n  end if;\n  if v_navn = '' then v_navn := 'dokument'; end if;\n  -- Endelsen f\xF8lger filtypen som er kontrollert over, ikke navnet avsenderen oppga.\n  v_endelse := case p_mime when 'application/pdf' then 'pdf' when 'image/png' then 'png' else 'jpg' end;\n  if v_navn !~* ('\\.' || case when v_endelse = 'jpg' then '(jpg|jpeg)' else v_endelse end || '$') then\n    v_navn := left(regexp_replace(v_navn, '\\.[[:alnum:]]{1,8}$', ''), 195) || '.' || v_endelse;\n  end if;\n  insert into dokument (selskap_id, type, tittel, status, innhold, opprettet_av, organ, motedato, kilde)\n  values (p_selskap, case when p_organ = 'avtale' then 'avtale' when p_organ = 'selskap' then 'dokument' else 'protokoll' end,\n          left(btrim(p_tittel), 200), 'arkivert', null, min_person_id(), p_organ, p_motedato, 'opplastet') returning id into v_id;\n  insert into dokument_fil (dokument_id, filnavn, mime, storrelse, sha256, innhold, lastet_opp_av)\n  values (v_id, v_navn, p_mime, length(v_fil), encode(sha256(v_fil), 'hex'), v_fil, min_person_id());\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (p_selskap, min_person_id(), 'dokument_lastet_opp', jsonb_build_object('dokument', v_id, 'tittel', left(btrim(p_tittel), 200), 'organ', p_organ, 'sha256', encode(sha256(v_fil), 'hex')));\n  return v_id;\nend $$;\n\n-- ---------- A10: innloggings-ID, e-post og mobil leses ikke rett fra tabellen ----------\n-- Egne opplysninger kommer fra meg(). Kontaktopplysninger for purring kommer fra selskap_dokumenter, bare til styreleder og daglig leder.\ncreate function person_innlogget(p_person uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select min_person_id() is not null and exists (select 1 from person where id = p_person and auth_user_id is not null)\n$$;\ncreate function person_bekreftet(p_selskap uuid, p_person uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select har_tilgang(p_selskap) and exists (\n    select 1 from person p join identitet_godkjent g on g.auth_user_id = p.auth_user_id\n     where p.id = p_person and (g.selskap_id = p_selskap or g.selskap_id is null))\n$$;\ncreate function signatar_kontakt(p_selskap uuid, p_person uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when er_admin(p_selskap) and exists (\n      select 1 from signatar s join dokument d on d.id = s.dokument_id\n       where d.selskap_id = p_selskap and d.status = 'til_signering' and s.person_id = p_person)\n    then (select jsonb_build_object('epost', epost, 'mobil', mobil) from person where id = p_person) end\n$$;\n\ncreate or replace function meg() returns jsonb language sql stable as $$\n  select jsonb_build_object('id', p.id, 'navn', p.navn,\n    'byra', coalesce((select jsonb_agg(jsonb_build_object('id', b.id, 'navn', b.navn) order by b.navn)\n                      from byra_medarbeider m join byra b on b.id = m.byra_id where m.person_id = p.id), '[]'))\n  from person p where p.id = min_person_id()\n$$;\n\ncreate or replace function selskap_tilganger(p_selskap uuid) returns jsonb language sql stable as $$\n  select jsonb_build_object(\n    'kan_gi_fullmakt', er_admin(s.id),\n    'roller', coalesce((select jsonb_agg(jsonb_build_object('type', r.type, 'navn', coalesce(p.navn, r.enhet_navn),\n                 'niva', case when r.person_id is not null then niva_for_rolle(r.type) end, 'innlogget', person_innlogget(p.id), 'bekreftet', person_bekreftet(s.id, p.id))\n                 order by r.type, coalesce(p.navn, r.enhet_navn))\n               from rolle r left join person p on p.id = r.person_id where r.selskap_id = s.id and r.gyldig_til is null), '[]'),\n    'fullmakter', coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'byra', b.navn, 'orgnr', b.orgnr, 'omfang', f.omfang,\n                 'bare_forberede', f.bare_forberede, 'gyldig_til', f.gyldig_til, 'signert_tid', f.signert_tid,\n                 'signert_av', (select navn from person where id = f.signert_av),\n                 'aktiv', f.trukket_tid is null and (f.gyldig_til is null or f.gyldig_til >= current_date), 'trukket_tid', f.trukket_tid)\n                 order by f.signert_tid desc)\n               from fullmakt f join byra b on b.id = f.byra_id where f.selskap_id = s.id), '[]'))\n  from selskap s where s.id = p_selskap\n$$;\n\ncreate or replace function selskap_dokumenter(p_selskap uuid) returns jsonb language sql stable as $$\n  select jsonb_build_object(\n    'kan_redigere', kan_redigere(p_selskap),\n    'kan_purre', er_admin(p_selskap),\n    'kan_signere', coalesce((select jsonb_agg(jsonb_build_object('person_id', p.id, 'navn', p.navn, 'rolle', r.type) order by r.type, p.navn)\n        from (select distinct on (person_id) person_id, type from rolle where selskap_id = p_selskap and gyldig_til is null and person_id is not null order by person_id, type) r\n        join person p on p.id = r.person_id), '[]'),\n    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', d.id, 'type', d.type, 'organ', d.organ,\n        'inviterte', coalesce((select jsonb_agg(i.navn order by i.navn) from invitasjon_venter(d.id) i), '[]'), 'tittel', d.tittel, 'status', d.status, 'opprettet', d.opprettet, 'sendt_tid', d.sendt_tid, 'signert_tid', d.signert_tid,\n        'min_tur', d.status = 'til_signering' and exists (select 1 from signatar s where s.dokument_id = d.id and s.person_id = min_person_id())\n                   and not exists (select 1 from signatur g where g.dokument_id = d.id and g.person_id = min_person_id()),\n        'signatarer', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode,\n              'meg', case when p.id = min_person_id() then true end,\n              'epost', case when g.person_id is null and d.status = 'til_signering' and er_admin(p_selskap) then signatar_kontakt(p_selskap, p.id)->>'epost' end,\n              'mobil', case when g.person_id is null and d.status = 'til_signering' and er_admin(p_selskap) then signatar_kontakt(p_selskap, p.id)->>'mobil' end)) order by p.navn)\n            from signatar s join person p on p.id = s.person_id left join signatur g on g.dokument_id = s.dokument_id and g.person_id = s.person_id\n            where s.dokument_id = d.id), '[]')) order by d.opprettet desc)\n      from dokument d where d.selskap_id = p_selskap), '[]'))\n$$;\n\ndo $$ declare f text; begin\n  foreach f in array array['person_innlogget(uuid)', 'person_bekreftet(uuid, uuid)', 'signatar_kontakt(uuid, uuid)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then\n    revoke select on person from authenticated;\n    grant select (id, navn, fodselsdato, opprettet) on person to authenticated;\n  end if;\nend $$;\n\nrevoke execute on function identitet_ok(uuid) from public;\nrevoke execute on function mine_ventende() from public;\nrevoke execute on function godkjenn_identitet(uuid, uuid) from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then\n    revoke execute on function identitet_ok(uuid) from anon;\n    revoke execute on function mine_ventende() from anon;\n    revoke execute on function godkjenn_identitet(uuid, uuid) from anon;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then\n    grant execute on function identitet_ok(uuid) to authenticated;\n    grant execute on function mine_ventende() to authenticated;\n    revoke execute on function godkjenn_identitet(uuid, uuid) from authenticated;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'service_role') then grant execute on function godkjenn_identitet(uuid, uuid) to service_role; end if;\nend $$;\n";
+
+// supabase/migrations/0027_kom_i_gang.sql
+var kom_i_gang_default = `-- 0027: Kom i gang. Aksjeeierboken kan opprettes fra en liste, selskapet f\xE5r en sjekkliste, og eieren f\xE5r \xE9n oversikt over alle selskapene.
+
+-- ---------- Opprett aksjeeierboken fra en liste ----------
+-- Listen er beholdningen per en dato (\xE5pningsbalanse), ikke stiftelsen. Aksjene nummereres fortl\xF8pende i den rekkef\xF8lgen eierne st\xE5r.
+-- p_eiere: [{navn, fodselsdato | orgnr, antall, ervervet?}]
+create function opprett_aksjeeierbok(p_selskap uuid, p_dato date, p_eiere jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare e jsonb; s selskap; v_klasse uuid; v_neste bigint := 1; v_antall bigint; v_sum bigint := 0; v_n int := 0; v_nokkel text; v_sett text[] := '{}'; v_erv date; v_rene jsonb := '[]';
+begin
+  if min_person_id() is null or not kan_redigere(p_selskap) then raise exception 'Du har ikke myndighet til \xE5 endre aksjeeierboken'; end if;
+  select * into s from selskap where id = p_selskap;
+  if exists (select 1 from aksjepost where selskap_id = p_selskap) then raise exception 'Aksjeeierboken er allerede opprettet. Endringer f\xF8res som overdragelser.'; end if;
+  if p_dato is null then raise exception 'Oppgi datoen listen gjelder for'; end if;
+  if p_dato > current_date then raise exception 'Datoen kan ikke v\xE6re frem i tid'; end if;
+  if s.stiftelsesdato is not null and p_dato < s.stiftelsesdato then raise exception 'Datoen kan ikke v\xE6re f\xF8r selskapet ble stiftet'; end if;
+  if p_eiere is null or jsonb_typeof(p_eiere) <> 'array' or jsonb_array_length(p_eiere) = 0 then raise exception 'Listen er tom'; end if;
+  if jsonb_array_length(p_eiere) > 500 then raise exception 'Listen kan ha h\xF8yst 500 aksjon\xE6rer'; end if;
+
+  for e in select * from jsonb_array_elements(p_eiere) loop
+    v_n := v_n + 1;
+    if coalesce(btrim(e->>'navn'), '') = '' then raise exception 'Linje %: navn mangler', v_n; end if;
+    if length(btrim(e->>'navn')) > 200 then raise exception 'Linje %: navnet er for langt', v_n; end if;
+    if coalesce(e->>'antall', '') !~ '^[0-9]{1,12}$' or (e->>'antall')::bigint < 1 then raise exception 'Linje % (%): antall aksjer m\xE5 v\xE6re et helt tall, minst 1', v_n, btrim(e->>'navn'); end if;
+    if coalesce(e->>'orgnr', '') <> '' then
+      if e->>'orgnr' !~ '^[0-9]{9}$' then raise exception 'Linje % (%): organisasjonsnummeret m\xE5 ha ni sifre', v_n, btrim(e->>'navn'); end if;
+      if e->>'orgnr' = s.orgnr then raise exception 'Linje %: selskapet kan ikke st\xE5 som eier av egne aksjer i denne listen', v_n; end if;
+      v_nokkel := 'o:' || (e->>'orgnr');
+    else
+      if coalesce(e->>'fodselsdato', '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Linje % (%): f\xF8dselsdato (\xC5\xC5\xC5\xC5-MM-DD) eller organisasjonsnummer mangler', v_n, btrim(e->>'navn'); end if;
+      begin
+        if (e->>'fodselsdato')::date > current_date or (e->>'fodselsdato')::date < date '1900-01-01' then raise exception 'x'; end if;
+      exception when others then raise exception 'Linje % (%): f\xF8dselsdatoen er ikke gyldig', v_n, btrim(e->>'navn'); end;
+      v_nokkel := 'p:' || lower(btrim(e->>'navn')) || '|' || (e->>'fodselsdato');
+    end if;
+    if v_nokkel = any (v_sett) then raise exception 'Linje %: % st\xE5r to ganger i listen', v_n, btrim(e->>'navn'); end if;
+    v_sett := v_sett || v_nokkel;
+    if coalesce(e->>'ervervet', '') <> '' then
+      begin v_erv := (e->>'ervervet')::date; exception when others then raise exception 'Linje % (%): ervervsdatoen er ikke gyldig', v_n, btrim(e->>'navn'); end;
+      if v_erv > p_dato then raise exception 'Linje % (%): ervervsdatoen kan ikke v\xE6re etter datoen listen gjelder for', v_n, btrim(e->>'navn'); end if;
+    end if;
+    v_sum := v_sum + (e->>'antall')::bigint;
+  end loop;
+  -- Listen m\xE5 g\xE5 opp mot Foretaksregisteret. Ellers ville boken startet med et avvik ingen kan forklare.
+  if s.antall_aksjer is not null and v_sum <> s.antall_aksjer then
+    raise exception 'Listen har % aksjer. Foretaksregisteret har %. Tallene m\xE5 v\xE6re like.', v_sum, s.antall_aksjer;
+  end if;
+
+  v_klasse := aksje_klasse(p_selskap);
+  for e in select * from jsonb_array_elements(p_eiere) loop
+    v_antall := (e->>'antall')::bigint;
+    v_erv := coalesce(nullif(e->>'ervervet', '')::date, p_dato);
+    insert into aksjepost (selskap_id, klasse_id, aksjonaer_id, fra_nr, til_nr, ervervet)
+    values (p_selskap, v_klasse,
+            finn_aksjonaer(p_selskap, case when coalesce(e->>'orgnr', '') <> '' then jsonb_build_object('navn', btrim(e->>'navn'), 'orgnr', e->>'orgnr')
+                                           else jsonb_build_object('navn', btrim(e->>'navn'), 'fodselsdato', e->>'fodselsdato') end),
+            v_neste, v_neste + v_antall - 1, v_erv);
+    v_rene := v_rene || jsonb_build_object('navn', btrim(e->>'navn'), 'antall', v_antall, 'fra_nr', v_neste, 'til_nr', v_neste + v_antall - 1);
+    v_neste := v_neste + v_antall;
+  end loop;
+  insert into hendelse (selskap_id, type, dato, data)
+  values (p_selskap, 'stiftelse', p_dato, jsonb_build_object('apningsbalanse', true, 'antall_aksjer', v_sum, 'eiere', v_rene, 'fort_av', min_person_id()));
+  insert into logg (selskap_id, person_id, handling, detaljer)
+  values (p_selskap, min_person_id(), 'aksjeeierbok_opprettet', jsonb_build_object('aksjer', v_sum, 'eiere', v_n, 'per', p_dato));
+  perform oppdater_apne_forslag(p_selskap);
+  return jsonb_build_object('aksjer', v_sum, 'eiere', v_n);
+end $$;
+
+-- \xC5pningsbalansen er ikke en aksjehendelse i \xE5ret og skal ikke med i aksjon\xE6rregisteroppgaven som stiftelse.
+create or replace function lag_aksjonaeroppgave(p_selskap uuid, p_aar int) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  s selskap;
+  v_start date := make_date(p_aar, 1, 1);
+  v_slutt date := make_date(p_aar, 12, 31);
+  v_mangler jsonb := '[]';
+  v_bekreft jsonb := '[]';
+  v_kontroller jsonb := '[]';
+  v_aksjonaerer jsonb;
+  v_hendelser jsonb;
+  v_avvik jsonb;
+  v_sum_slutt bigint;
+  v_utbytte numeric;
+  v_uten_id int;
+  v_id uuid;
+  v_status forslag_status;
+  h record;
+begin
+  perform krev_redigering(p_selskap);
+  select * into s from selskap where id = p_selskap;
+  if s.id is null then raise exception 'Fant ikke selskapet'; end if;
+  select id, status into v_id, v_status from forslag
+    where selskap_id = p_selskap and type = 'aksjonaerregisteroppgave' and periode = p_aar::text;
+  if v_status in ('bekreftet', 'sendt', 'levert') then
+    raise exception 'Oppgaven for % er allerede bekreftet og kan ikke lages p\xE5 nytt', p_aar;
+  end if;
+
+  v_avvik := aksjeeierbok_kontroll(p_selskap);
+  select coalesce(sum(til_nr - fra_nr + 1), 0) into v_sum_slutt from aksjepost
+    where selskap_id = p_selskap and coalesce(gjelder_fra, ervervet) <= v_slutt and (avhendet is null or avhendet > v_slutt);
+
+  -- Kontroll 1: antall aksjer mot Foretaksregisteret
+  if v_avvik @> '[{"kode":"tom"}]' then
+    v_mangler := v_mangler || jsonb_build_object('kode', 'aksjeeierbok', 'tekst', 'Aksjeeierboken er ikke opprettet');
+  end if;
+  v_kontroller := v_kontroller || jsonb_build_object('tittel', 'Antall aksjer stemmer med Foretaksregisteret',
+    'ok', v_avvik = '[]' and s.antall_aksjer is not null,
+    'detalj', case when v_avvik <> '[]' then v_avvik->0->>'tekst'
+                   when s.antall_aksjer is null then 'Antall aksjer er ikke hentet fra registeret'
+                   else format('%s aksjer', v_sum_slutt) end);
+  if v_avvik <> '[]' and not v_avvik @> '[{"kode":"tom"}]' then
+    v_mangler := v_mangler || jsonb_build_object('kode', 'antall_aksjer', 'tekst', v_avvik->0->>'tekst');
+  end if;
+
+  -- Aksjon\xE6rer ved \xE5rets start og slutt
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'aksjonaer_id', a.id, 'navn', a.navn,
+      'type', case when a.eier_orgnr is not null then 'selskap' else 'person' end,
+      'orgnr', a.eier_orgnr,
+      'fodselsdato', pe.fodselsdato,
+      'har_fodselsnummer', exists (select 1 from privat.aksjonaer_fnr n where n.aksjonaer_id = a.id),
+      'adresse', a.adresse, 'postnr', a.postnr, 'poststed', a.poststed,
+      'antall_start', coalesce(st.antall, 0), 'antall_slutt', coalesce(sl.antall, 0),
+      'aksjenummer_slutt', sl.aksjenummer,
+      'utbytte', null) order by a.navn), '[]')
+    into v_aksjonaerer
+  from aksjonaer a
+  left join person pe on pe.id = a.person_id
+  left join aksjeeierbok_per(p_selskap, v_start - 1) st on st.aksjonaer_id = a.id
+  left join aksjeeierbok_per(p_selskap, v_slutt) sl on sl.aksjonaer_id = a.id
+  where a.selskap_id = p_selskap and (st.antall is not null or sl.antall is not null
+     or exists (select 1 from aksjepost p where p.aksjonaer_id = a.id and p.ervervet between v_start and v_slutt));
+
+  -- Kontroll 2: identitet. F\xF8dselsdato er ikke nok, oppgaven krever f\xF8dselsnummer.
+  select count(*) into v_uten_id from jsonb_array_elements(v_aksjonaerer) x
+    where x->>'type' = 'person' and not (x->>'har_fodselsnummer')::boolean;
+  v_kontroller := v_kontroller || jsonb_build_object('tittel', 'Alle aksjon\xE6rer har f\xF8dselsnummer eller org.nr.',
+    'ok', v_uten_id = 0 and jsonb_array_length(v_aksjonaerer) > 0,
+    'detalj', case when v_uten_id = 0 then 'I orden' else format('%s mangler f\xF8dselsnummer', v_uten_id) end);
+  v_mangler := v_mangler || coalesce((select jsonb_agg(jsonb_build_object('kode', 'fodselsnummer', 'aksjonaer_id', x->>'aksjonaer_id',
+      'tekst', format('F\xF8dselsnummer for %s', x->>'navn')))
+    from jsonb_array_elements(v_aksjonaerer) x
+    where x->>'type' = 'person' and not (x->>'har_fodselsnummer')::boolean), '[]');
+  v_mangler := v_mangler || coalesce((select jsonb_agg(jsonb_build_object('kode', 'adresse', 'aksjonaer_id', x->>'aksjonaer_id',
+      'tekst', format('Postadresse for %s', x->>'navn')))
+    from jsonb_array_elements(v_aksjonaerer) x
+    where x->>'postnr' is null), '[]');
+
+  -- Hendelser i \xE5ret
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'type', type, 'dato', dato, 'data', data) order by dato, opprettet), '[]')
+    into v_hendelser from hendelse where selskap_id = p_selskap and dato between v_start and v_slutt and not coalesce((data->>'apningsbalanse')::boolean, false);
+  for h in select * from hendelse where selskap_id = p_selskap and dato between v_start and v_slutt and not coalesce((data->>'apningsbalanse')::boolean, false) loop
+    if h.type = 'overdragelse' and h.data->>'vederlag' is null and coalesce(h.data->>'type', 'salg') = 'salg' then
+      v_mangler := v_mangler || jsonb_build_object('kode', 'vederlag', 'hendelse_id', h.id,
+        'tekst', format('Vederlag for overdragelsen %s (aksje %s\u2013%s)', to_char(h.dato, 'DD.MM.YYYY'), h.data->>'fra_nr', h.data->>'til_nr'));
+    end if;
+    if h.type = 'kapitalforhoyelse' and h.data->>'tegningskurs' is null then
+      v_mangler := v_mangler || jsonb_build_object('kode', 'tegningskurs', 'hendelse_id', h.id,
+        'tekst', format('Tegningskurs for kapitalforh\xF8yelsen %s', to_char(h.dato, 'DD.MM.YYYY')));
+    end if;
+    if h.type = 'stiftelse' and h.data->>'overkurs_per_aksje' is null then
+      v_mangler := v_mangler || jsonb_build_object('kode', 'innbetalt', 'hendelse_id', h.id,
+        'tekst', 'Innbetalt bel\xF8p per aksje ved stiftelsen (p\xE5lydende og eventuell overkurs)');
+    end if;
+  end loop;
+
+  -- Kontroll 3: overdragelser. Portalen kan ikke vite om noe er skjedd utenfor boken, s\xE5 kunden bekrefter.
+  v_kontroller := v_kontroller || jsonb_build_object('tittel', 'Alle overdragelser i \xE5ret er f\xF8rt',
+    'ok', null,
+    'detalj', format('%s f\xF8rt i %s. M\xE5 bekreftes av kunden.',
+      (select count(*) from hendelse where selskap_id = p_selskap and type = 'overdragelse' and dato between v_start and v_slutt), p_aar));
+  v_bekreft := v_bekreft || jsonb_build_object('kode', 'hendelser_komplett',
+    'tekst', case when jsonb_array_length(v_hendelser) = 0
+      then format('Det har ikke v\xE6rt overdragelser, kapitalendringer eller andre aksjehendelser i %s', p_aar)
+      else format('Hendelsene som er f\xF8rt er alle aksjehendelsene i %s', p_aar) end);
+
+  -- Utbytte
+  select sum((data->>'belop_per_aksje')::numeric) into v_utbytte from hendelse
+    where selskap_id = p_selskap and type = 'utbytte' and dato between v_start and v_slutt;
+  if v_utbytte is null then
+    v_bekreft := v_bekreft || jsonb_build_object('kode', 'utbytte', 'tekst', format('Det er ikke utdelt utbytte i %s', p_aar));
+  end if;
+
+  if s.aksjekapital is null or s.palydende is null then
+    v_mangler := v_mangler || jsonb_build_object('kode', 'kapital', 'tekst', 'Aksjekapital og p\xE5lydende er ikke hentet fra registeret');
+  end if;
+
+  insert into forslag (selskap_id, type, periode, status, frist, data)
+  values (p_selskap, 'aksjonaerregisteroppgave', p_aar::text,
+    case when v_mangler = '[]' then 'klar_til_kontroll' else 'mangler_opplysninger' end::forslag_status,
+    make_date(p_aar + 1, 1, 31),
+    jsonb_build_object(
+      'aar', p_aar,
+      'selskap', jsonb_build_object('orgnr', s.orgnr, 'navn', s.navn, 'aksjekapital', s.aksjekapital,
+        'antall_aksjer_register', s.antall_aksjer, 'antall_aksjer_bok', v_sum_slutt, 'palydende', s.palydende),
+      'utbytte_per_aksje', v_utbytte,
+      'aksjonaerer', v_aksjonaerer,
+      'hendelser', v_hendelser,
+      'kontroller', v_kontroller,
+      'mangler', v_mangler,
+      'bekreft', v_bekreft))
+  on conflict (selskap_id, type, periode) where periode is not null
+    do update set status = excluded.status, frist = excluded.frist, data = excluded.data
+  returning id into v_id;
+  return v_id;
+end $$;
+
+-- Historikken sier om f\xF8rste f\xF8ring er en \xE5pningsbalanse.
+create or replace function selskap_aksjeeierbok(p_selskap uuid) returns jsonb language sql stable as $$
+  with eiere as (select * from aksjeeierbok_per(p_selskap)),
+       total as (select coalesce(sum(antall), 0) as n from eiere)
+  select jsonb_build_object(
+    'aksjer', (select n from total),
+    'register_aksjer', s.antall_aksjer, 'palydende', s.palydende, 'aksjekapital', s.aksjekapital,
+    'kontroll', aksjeeierbok_kontroll(s.id),
+    'kan_redigere', kan_redigere(s.id),
+    'eiere', coalesce((select jsonb_agg(jsonb_build_object(
+        'aksjonaer_id', a.id, 'navn', e.navn, 'type', case when a.eier_orgnr is not null then 'selskap' else 'person' end, 'orgnr', a.eier_orgnr,
+        'antall', e.antall, 'andel', round(100.0 * e.antall / nullif((select n from total), 0), 2),
+        'aksjenummer', e.aksjenummer, 'forste_erverv', e.forste_erverv) order by e.antall desc, e.navn)
+      from eiere e join aksjonaer a on a.id = e.aksjonaer_id), '[]'),
+    'poster', coalesce((select jsonb_agg(jsonb_build_object('aksjonaer_id', p.aksjonaer_id, 'navn', a.navn, 'fra_nr', p.fra_nr, 'til_nr', p.til_nr) order by p.fra_nr)
+      from aksjepost p join aksjonaer a on a.id = p.aksjonaer_id where p.selskap_id = s.id and p.avhendet is null), '[]'),
+    'hendelser', coalesce((select jsonb_agg(jsonb_build_object(
+        'dato', h.dato, 'type', h.type, 'apningsbalanse', coalesce((h.data->>'apningsbalanse')::boolean, false),
+        'antall', coalesce(h.data->>'antall', h.data->>'nye_aksjer', h.data->>'antall_aksjer'),
+        'fra_nr', h.data->>'fra_nr', 'til_nr', h.data->>'til_nr',
+        'fra', (select navn from aksjonaer where id = (h.data->>'fra_aksjonaer')::uuid),
+        'til', (select navn from aksjonaer where id = (h.data->>'til_aksjonaer')::uuid),
+        'vederlag', h.data->>'vederlag', 'tegningskurs', h.data->>'tegningskurs', 'belop_per_aksje', h.data->>'belop_per_aksje',
+        'tegnere', (select jsonb_agg(t->>'navn') from jsonb_array_elements(coalesce(h.data->'tegnere', h.data->'eiere', '[]')) t)
+      ) order by h.dato desc, h.opprettet desc)
+      from hendelse h where h.selskap_id = s.id), '[]'))
+  from selskap s where s.id = p_selskap
+$$;
+
+-- ---------- Sjekkliste for et nytt selskap ----------
+create function selskap_kom_i_gang(p_selskap uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when min_person_id() is null or not (kan_redigere(p_selskap) or i_styret(p_selskap)) then null else jsonb_build_object(
+    'kan_redigere', kan_redigere(p_selskap),
+    'bok', exists (select 1 from aksjepost where selskap_id = p_selskap),
+    'moter', (select count(*)::int from styremote where selskap_id = p_selskap and status = 'planlagt' and extract(year from dato) = extract(year from current_date)),
+    'styre', (select count(distinct r.person_id)::int from rolle r where r.selskap_id = p_selskap and r.gyldig_til is null and r.person_id is not null
+                and r.type in ('styreleder', 'styremedlem', 'daglig_leder')),
+    'styre_inne', (select count(distinct r.person_id)::int from rolle r join person p on p.id = r.person_id
+                    join identitet_godkjent g on g.auth_user_id = p.auth_user_id and (g.selskap_id = p_selskap or g.selskap_id is null)
+                   where r.selskap_id = p_selskap and r.gyldig_til is null and r.type in ('styreleder', 'styremedlem', 'daglig_leder')),
+    'invitert', (select count(*)::int from invitasjon i where i.selskap_id = p_selskap and i.brukt_tid is null and i.trukket_tid is null and i.utloper > now()),
+    'arkiv', (select count(*)::int from dokument d where d.selskap_id = p_selskap and d.kilde = 'opplastet' and kan_se_dokument(d))) end
+$$;
+
+-- ---------- \xC9n oversikt over alle selskapene ----------
+-- Bare selskaper den innloggede har tilgang til. M\xF8ter og dokumenter telles bare n\xE5r den innloggede har innsyn i dem.
+create function min_portefolje() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when min_person_id() is null then null else coalesce((select jsonb_agg(x.rad order by x.navn) from (
+    select s.navn, jsonb_build_object(
+      'id', s.id, 'navn', s.navn, 'orgnr', s.orgnr, 'stiftet', s.stiftelsesdato,
+      'bok', case when not exists (select 1 from aksjepost p where p.selskap_id = s.id) then 'mangler'
+                  when exists (select 1 from jsonb_array_elements(aksjeeierbok_kontroll(s.id)) k where k->>'kode' <> 'tom') or jsonb_array_length(s.brreg_avvik) > 0 then 'avvik' else 'ok' end,
+      'oppgave', (select jsonb_build_object('periode', f.periode, 'status', f.status, 'frist', f.frist,
+                    'eksternt', exists (select 1 from ekstern_levering l where l.forslag_id = f.id))
+                  from forslag f where f.selskap_id = s.id and f.type = 'aksjonaerregisteroppgave' order by f.periode desc limit 1),
+      'arsregnskap', s.siste_arsregnskap,
+      'gf', (select max(d.motedato) from dokument d where d.selskap_id = s.id and d.organ = 'generalforsamling' and d.status in ('signert', 'arkivert') and kan_se_dokument(d)),
+      'neste_mote', case when i_styret(s.id) then (select min(m.dato) from styremote m where m.selskap_id = s.id and m.status = 'planlagt' and m.tid >= now()) end,
+      'til_signering', (select count(*)::int from dokument d where d.selskap_id = s.id and d.status = 'til_signering' and kan_se_dokument(d)),
+      'min_tur', (select count(*)::int from dokument d join signatar g on g.dokument_id = d.id and g.person_id = min_person_id()
+                   where d.selskap_id = s.id and d.status = 'til_signering'
+                     and not exists (select 1 from signatur u where u.dokument_id = d.id and u.person_id = min_person_id()))) as rad
+    from selskap s where har_tilgang(s.id)) x), '[]') end
+$$;
+
+do $$ declare f text; begin
+  foreach f in array array['opprett_aksjeeierbok(uuid, date, jsonb)', 'selskap_kom_i_gang(uuid)', 'min_portefolje()'] loop
+    execute format('revoke execute on function %s from public', f);
+    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;
+    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;
+  end loop;
+end $$;
+`;
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -3930,6 +4482,7 @@ var byra = { filter: "alle", valgt: [], resultat: null };
 var send = { avkrysset: [], feil: null };
 var abo = { feil: null, melding: null };
 var bokside = { feil: null, melding: null };
+var bokimport = {};
 var frist = { feil: null };
 var tilgang = { feil: null, ny: null, invFeil: null, melding: null };
 var ventende = { les() {
@@ -4055,7 +4608,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default, altinn_systembruker_default, ekstern_levering_default, abonnement_default, signatarstatus_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default, altinn_systembruker_default, ekstern_levering_default, abonnement_default, signatarstatus_default, identitet_default, kom_i_gang_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
@@ -4530,6 +5083,42 @@ async function sendSkjema(ev) {
     await tegn(false);
     return;
   }
+  if (skjema.dataset.skjema === "bok-import") {
+    const fil = skjema.querySelector("input[name=fil]")?.files?.[0];
+    Object.keys(bokimport).forEach((k) => delete bokimport[k]);
+    Object.assign(bokimport, { selskap: selskap2, dato: f.dato, tekst: f.tekst ?? "" });
+    bokside.feil = null;
+    try {
+      let rader;
+      if (fil) {
+        if (fil.size > 5 * 1024 * 1024) throw new Error("Filen er for stor. Grensen er 5 MB.");
+        const ende = (fil.name.split(".").pop() ?? "").toLowerCase();
+        if (ende === "xlsx") rader = await xlsxTilRader(new Uint8Array(await fil.arrayBuffer()), pakkUt);
+        else if (ende === "csv" || ende === "txt") rader = tekstTilRader(new TextDecoder().decode(await fil.arrayBuffer()));
+        else throw new Error(ende === "xls" ? "Eldre Excel-filer (.xls) st\xF8ttes ikke. Lagre som .xlsx, eller merk cellene og lim dem inn." : "Filtypen st\xF8ttes ikke. Bruk .xlsx eller .csv, eller lim inn listen.");
+      } else rader = tekstTilRader(f.tekst ?? "");
+      if (!rader.length) throw new Error("Lim inn listen, eller velg en fil.");
+      Object.assign(bokimport, tolkAksjonaerliste(rader));
+    } catch (err) {
+      bokside.feil = err?.message ?? "Listen kunne ikke leses";
+    }
+    await tegn(false);
+    document.getElementById("bokforslag")?.scrollIntoView({ block: "start" });
+    return;
+  }
+  if (skjema.dataset.skjema === "bok-opprett") {
+    try {
+      if (bokimport.selskap !== selskap2 || !bokimport.rader?.length) throw new Error("Les listen p\xE5 nytt.");
+      const r = await bruker.rpc("opprett_aksjeeierbok", { selskap: selskap2, dato: bokimport.dato, eiere: JSON.stringify(bokimport.rader.map(({ linje: linje2, ...x }) => x)) });
+      Object.keys(bokimport).forEach((k) => delete bokimport[k]);
+      bokside.feil = null;
+      bokside.melding = `Aksjeeierboken er opprettet med ${r.aksjer} aksjer fordelt p\xE5 ${r.eiere} ${r.eiere === 1 ? "eier" : "eiere"}.`;
+    } catch (err) {
+      bokside.feil = err?.message ?? String(err);
+    }
+    await tegn(false);
+    return;
+  }
   if (skjema.dataset.skjema === "last-opp") {
     const fil = skjema.querySelector("input[name=fil]")?.files?.[0];
     const felt = { organ: f.organ, motedato: f.motedato, tittel: f.tittel };
@@ -4661,8 +5250,10 @@ async function tegn(tilTopp = true) {
         if (tilTopp === true) window.scrollTo(0, 0);
         return;
       }
-      if (sti[2] === "aksjeeierbok") rot.innerHTML = aksjeeierbok({ meg, o, bok: await bruker.rpc("selskap_aksjeeierbok", { selskap: o.id }), ...bokside });
-      else if (sti[2] === "personer") {
+      if (sti[2] === "aksjeeierbok") {
+        rot.innerHTML = aksjeeierbok({ meg, o, bok: await bruker.rpc("selskap_aksjeeierbok", { selskap: o.id }), ...bokside, imp: bokimport.selskap === o.id ? bokimport : {} });
+        bokside.melding = null;
+      } else if (sti[2] === "personer") {
         const t = await bruker.rpc("selskap_tilganger", { selskap: o.id });
         const inv = o.kan_invitere ? await bruker.rpc("selskap_invitasjoner", { selskap: o.id }) : null;
         rot.innerHTML = personerOgTilgang({
@@ -4699,7 +5290,7 @@ async function tegn(tilTopp = true) {
         const ar = frister2.find((f) => f.type === "aksjonaerregisteroppgave" && !f.levert_tid);
         rot.innerHTML = fristside({ meg, o, frister: frister2, plan: ar ? varslingsplan(ar) : null, ...frist });
       } else if (sti[2] === "innsending") rot.innerHTML = innsending({ meg, o, f: await bruker.rpc("forslag_detalj", { selskap: o.id }), ...send });
-      else rot.innerHTML = sti[2] ? ikkeBygget({ meg, o, aktiv: MENYSTIER[sti[2]] ?? "Oversikt" }) : selskap({ meg, o });
+      else rot.innerHTML = sti[2] ? ikkeBygget({ meg, o, aktiv: MENYSTIER[sti[2]] ?? "Oversikt" }) : selskap({ meg, o, start: await bruker.rpc("selskap_kom_i_gang", { selskap: o.id }) });
     } else if (sti[0] === "signer" && sti[1]) {
       const d = await bruker.rpc("mitt_dokument", { dokument: sti[1] });
       document.title = `${d?.tittel ?? "Signering"} \u2013 Styrbord`;
@@ -4714,13 +5305,16 @@ async function tegn(tilTopp = true) {
       if (tilTopp === true && !sti[1]) window.scrollTo(0, 0);
       if (sti[1]) document.getElementById("selskapskort")?.scrollIntoView({ block: "nearest" });
       return;
+    } else if (sti[0] === "portefolje") {
+      document.title = "Status for alle selskapene \u2013 Styrbord";
+      rot.innerHTML = portefolje({ meg, rader: await bruker.rpc("min_portefolje") ?? [], idag: /* @__PURE__ */ new Date() });
     } else if (sti[0] === "byra") {
       document.title = "Klientliste \u2013 Styrbord";
       rot.innerHTML = byraKlienter({ meg, klienter: await bruker.rpc("byra_klienter"), ...byra });
     } else {
       const [selskaper, forslag] = [await bruker.rpc("mine_selskaper"), await bruker.rpc("mine_forslag")];
       document.title = "Mine selskaper \u2013 Styrbord";
-      rot.innerHTML = mineSelskaper({ meg, selskaper, forslag, leggTil: LIVE2 ? leggTil : null, signeringer: await bruker.rpc("mine_signeringer") });
+      rot.innerHTML = mineSelskaper({ meg, selskaper, forslag, leggTil: LIVE2 ? leggTil : null, signeringer: await bruker.rpc("mine_signeringer"), ventende: await bruker.rpc("mine_ventende") });
     }
     if (tilTopp === true) window.scrollTo(0, 0);
   } catch (err) {
