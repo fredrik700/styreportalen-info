@@ -1224,7 +1224,8 @@ ${dok2.length ? `<nav class="filter" aria-label="Rekkef\xF8lge">${[["nyeste", "N
 ${ar.map((aar) => `<h3>${e(aar)}</h3><div class="kort"><ul class="tidslinje">${dok2.filter((d) => String(d.dato).startsWith(aar)).map((d) => `<li>
 <div class="tidslinje-dato">${e(dato(d.dato, false))}</div>
 <div class="tidslinje-tekst"><a href="${base}/arkiv/dok/${e(d.id)}">${e(d.tittel)}</a><div class="dempet">${e(arkivStatus(d))}</div></div>
-<div class="tidslinje-merke">${d.kilde === "opplastet" ? chip("Lastet opp", "noytral") : chip(...DOKSTATUS[d.status])}</div></li>`).join("")}</ul></div>`).join("")}` : `<div class="kort tomt"><p>Ingen styreprotokoller ligger i arkivet enn\xE5.</p><p class="dempet">Protokoller du lager under, havner her. Eldre protokoller kan lastes opp i <a href="${base}/arkiv/styre">arkivet</a>.</p></div>`}</section>`;
+<div class="tidslinje-merke">${d.kilde === "opplastet" ? chip("Lastet opp", "noytral") : chip(...DOKSTATUS[d.status])}</div></li>`).join("")}</ul></div>`).join("")}` : `<div class="kort tomt"><p>Ingen styreprotokoller ligger i arkivet enn\xE5.</p><p class="dempet">Protokoller du lager under, havner her.</p></div>`}
+<p class="dempet fot"><a href="${base}/arkiv/styre">Last opp eldre styreprotokoller i arkivet</a>. AI-tolkeren kan lese filen og foresl\xE5 m\xF8tedato og tittel, s\xE5 de havner riktig i rekkef\xF8lgen.</p></section>`;
 }
 function kommendeMoter(plan, feil) {
   if (!plan) return "";
@@ -1341,6 +1342,14 @@ function arkivInnsyn(a) {
 var ramse2 = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} og ${l.at(-1)}`;
 var arkivStatus = (d) => d.kilde === "opplastet" ? "Lastet opp. Signert utenfor portalen." : d.status === "signert" && d.signatarer.length ? `Signert av ${ramse2(d.signatarer.map((x) => x.navn))}` : d.status === "signert" || d.status === "arkivert" ? "Gjeldende" : d.status === "til_signering" ? `Til signering, ${signertAv(d)} har signert` : "Utkast";
 var kb = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} kB`;
+function arkivforslagFraTolk(forslag) {
+  const organ = { styre: "styre", "": "generalforsamling", eogf: "ekstraordinaer_generalforsamling" }[forslag?.fane];
+  if (!organ) return null;
+  const f = forslag.felt ?? {}, d = /^\d{4}-\d{2}-\d{2}$/.test(f.dato ?? "") ? f.dato : "", aar = d.slice(0, 4);
+  const nr = String(f.nummer ?? "").replace(/[^0-9]/g, "").slice(0, 3);
+  const tittel = organ === "styre" ? `Protokoll fra styrem\xF8te${nr ? ` ${nr}${aar ? `/${aar}` : ""}` : d ? ` ${dato(d)}` : ""}` : organ === "generalforsamling" ? `Protokoll fra ordin\xE6r generalforsamling${aar ? ` ${aar}` : ""}` : `Protokoll fra ekstraordin\xE6r generalforsamling${d ? ` ${dato(d)}` : ""}`;
+  return { organ, motedato: d, tittel };
+}
 function opplasting(o, a, opp2 = {}) {
   if (!a.kan_redigere) return "";
   const organer = Object.entries(ORGAN).filter(([id]) => id !== "styre" || a.i_styret);
@@ -1349,6 +1358,7 @@ function opplasting(o, a, opp2 = {}) {
 <form class="skjema" data-skjema="last-opp"><p class="morkdempet">For protokoller og avtaler som er signert p\xE5 papir eller i et annet system. Portalen kan ikke kontrollere signaturene, og dokumentet merkes som lastet opp.</p>
 ${opp2.feil ? `<p class="varsel-feil" role="alert">${e(opp2.feil)}</p>` : ""}
 <label class="felt"><span>Fil (PDF, JPEG eller PNG, h\xF8yst 5 MB)</span><input type="file" name="fil" accept=".pdf,image/jpeg,image/png" required></label>
+<div class="tolkrad"><button type="button" class="knapp sekundar" data-tolk-opplasting>Foresl\xE5 organ, dato og tittel med AI</button><span class="dempet" data-tolk-status role="status">Dokumentet sendes da til Claude fra Anthropic. Portalen lagrer ikke det som sendes.</span></div>
 <div class="feltrad"><label class="felt"><span>H\xF8rer til</span><select name="organ" required><option value="">Velg</option>${organer.map(([id, navn]) => `<option value="${e(id)}"${opp2.felt?.organ === id ? " selected" : ""}>${e(navn)}</option>`).join("")}</select></label>
 <label class="felt"><span>M\xF8tedato eller dokumentets dato</span><input type="date" name="motedato" value="${v("motedato")}" required></label></div>
 <label class="felt"><span>Tittel</span><input name="tittel" value="${v("tittel")}" placeholder="Protokoll fra ordin\xE6r generalforsamling 2024" autocomplete="off" required></label>
@@ -3802,7 +3812,42 @@ async function visEksempel() {
   }) }] });
   await brukForslag(felt, selskap2, { fra: "eksempel", eksempel: true });
 }
+async function tolkOpplasting(knapp) {
+  const skjema = knapp.closest("form"), status = skjema.querySelector("[data-tolk-status]"), file = skjema.elements.fil?.files?.[0];
+  const si = (t) => {
+    status.textContent = t;
+  };
+  if (!file) {
+    si("Velg filen f\xF8rst.");
+    return;
+  }
+  knapp.disabled = true;
+  si("Leser dokumentet \u2026 Det tar vanligvis under et halvt minutt.");
+  try {
+    const f = arkivforslagFraTolk(tilSkjema(await app.tolkDokument(location.hash.split("/")[2], await lesFil(file))));
+    if (!f) {
+      si("Tolkeren fant ikke ut hva slags dokument dette er. Fyll ut feltene selv.");
+      return;
+    }
+    const sett = (navn, verdi) => {
+      const el = skjema.elements[navn];
+      if (el && !el.value && verdi && (el.tagName !== "SELECT" || [...el.options].some((o) => o.value === verdi))) el.value = verdi;
+    };
+    sett("organ", f.organ);
+    sett("motedato", f.motedato);
+    sett("tittel", f.tittel);
+    si("Forslag fra AI-tolkeren. Kontroller organ, dato og tittel f\xF8r du laster opp. Tolkeren kan ta feil.");
+  } catch (err) {
+    si(err?.kode === "testversjon" ? "AI-tolkeren kj\xF8rer ikke i testversjonen. Fyll ut feltene selv." : (err?.message ?? "Dokumentet kunne ikke tolkes") + " Fyll ut feltene selv.");
+  } finally {
+    knapp.disabled = false;
+  }
+}
 function lyttEtterFiler() {
+  rot.addEventListener("click", (ev) => {
+    const k = ev.target.closest("[data-tolk-opplasting]");
+    if (k) tolkOpplasting(k);
+  });
   rot.addEventListener("change", (ev) => {
     const inn = ev.target.closest("input[data-tolk]");
     if (inn?.files?.[0]) tolkFil(inn.files[0]);

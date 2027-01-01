@@ -214,3 +214,5 @@ details.kort > summary { cursor: pointer; font-weight: 600; }
 .filterlenke { align-self: center; margin-left: 8px; font-weight: 600; }
 @media (max-width: 900px) { .arskal { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .arskal { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.tolkrad { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: -4px 0 12px; }
