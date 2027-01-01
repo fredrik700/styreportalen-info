@@ -32,6 +32,7 @@ var RPC = {
   lag_dokument: { sql: "select lag_dokument($1::uuid, $2, $3, $4, $5::dokument_organ, $6::date) as v", verdi: true, args: ["selskap", "type", "tittel", "innhold", "organ", "motedato"] },
   selskap_arkiv: { sql: "select selskap_arkiv($1::uuid) as v", verdi: true, args: ["selskap"] },
   arkiv_dokument: { sql: "select arkiv_dokument($1::uuid) as v", verdi: true, args: ["dokument"] },
+  bekreft_levert_eksternt: { sql: "select bekreft_levert_eksternt($1::uuid, $2::date, $3, $4::uuid)", args: ["forslag", "dato", "referanse", "dokument"] },
   last_opp_dokument: { sql: "select last_opp_dokument($1::uuid, $2::dokument_organ, $3, $4::date, $5, $6, $7) as v", verdi: true, args: ["selskap", "organ", "tittel", "motedato", "filnavn", "mime", "base64"] },
   dokument_fil_hent: { sql: "select dokument_fil_hent($1::uuid) as v", verdi: true, args: ["dokument"] },
   slett_opplastet_dokument: { sql: "select slett_opplastet_dokument($1::uuid)", args: ["dokument"] },
@@ -871,7 +872,17 @@ ${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}${melding ? `<p cla
 </div></section>` : ""}`}
 </main>`;
 }
-function innsending({ meg: meg2, o, f, avkrysset = [], feil = null }) {
+function levertEksternt({ f, levert, feil }) {
+  return `<details class="kort"${levert ? " open" : ""}><summary>Er oppgaven levert fra et annet system?</summary>
+<form class="skjema" data-skjema="levert-eksternt" data-forslag="${e(f.id)}" data-tittel="Kvittering for aksjon\xE6rregisteroppgaven ${e(f.periode)}" style="max-width: 560px">
+<p class="dempet">For eksempel fra regnskapsbyr\xE5ets program. Da markeres oppgaven som levert her, s\xE5 styret og eierne ser det. Styrbord sender ingenting.</p>
+${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
+<div class="feltrad"><label class="felt"><span>Levert dato</span><input type="date" name="dato" required value="${e(levert?.dato ?? "")}"></label><label class="felt bred"><span>Referanse fra kvitteringen</span><input name="referanse" maxlength="100" autocomplete="off" value="${e(levert?.referanse ?? "")}"></label></div>
+<label class="felt"><span>Kvittering (PDF, JPEG eller PNG, inntil 5 MB)</span><input type="file" name="fil" accept=".pdf,.jpg,.jpeg,.png"></label>
+<p class="dempet">Oppgi referansen, last opp kvitteringen, eller begge deler.</p>
+<div><button class="knapp sekundar" type="submit">Bekreft at oppgaven er levert</button></div></form></details>`;
+}
+function innsending({ meg: meg2, o, f, avkrysset = [], feil = null, levert = null }) {
   const topp = `${testbanner()}${toppMeny(meg2, mitt(o), "Innsending")}<main class="innhold">`;
   if (!f) return `${topp}<div class="tittelrad"><div><h1>Innsending</h1><p class="dempet">${e(o.navn)}</p></div></div><div class="kort tomt"><p>Det er ikke laget noe forslag for dette selskapet enn\xE5.</p></div></main>`;
   const d = f.data;
@@ -881,7 +892,13 @@ function innsending({ meg: meg2, o, f, avkrysset = [], feil = null }) {
   const statuschip = ferdig ? chip(f.status === "bekreftet" ? "Bekreftet" : "Levert", "ok") : mangler2.length ? chip("Mangler opplysninger", "feil") : chip(f.status === "venter_pa_kunde" ? "Venter p\xE5 din bekreftelse" : "Klar til bekreftelse", "venter");
   const endring = (a) => a.antall_slutt - a.antall_start;
   let handling;
-  if (ferdig) {
+  if (ferdig && f.ekstern) {
+    const x = f.ekstern;
+    handling = `<section class="kort kvittering"><h2>Bekreftet levert ${e(dato(x.levert_dato))}</h2>
+<p>Levert fra et annet system enn Styrbord. Bekreftet av ${e(x.bekreftet_av)}${x.via_byra ? " (regnskapsbyr\xE5 med fullmakt)" : ""} ${e(dato(x.tid.slice(0, 10)))}.</p>
+<dl class="fakta"><div><dt>Referanse</dt><dd>${x.referanse ? e(x.referanse) : "Ikke oppgitt"}</dd></div><div><dt>Kvittering</dt><dd>${x.dokument_id ? `<a href="#/selskap/${e(o.id)}/arkiv/dok/${e(x.dokument_id)}">\xC5pne kvitteringen i arkivet</a>` : "Ikke lastet opp"}</dd></div></dl>
+<p class="morkdempet">Styrbord har ikke kontrollert leveringen mot Skatteetaten. Den bygger p\xE5 bekreftelsen over.</p></section>`;
+  } else if (ferdig) {
     handling = `<section class="kort kvittering"><h2>${f.status === "bekreftet" ? "Forslaget er bekreftet" : "Oppgaven er levert"}</h2>
 ${f.bekreftelser.map((b) => `<p>Bekreftet av ${e(b.navn)} ${e(dato(b.tid))}.</p>`).join("")}
 <p class="morkdempet"><strong>Testversjon:</strong> ingenting er sendt til Skatteetaten. I den ferdige portalen sendes oppgaven n\xE5, og kvitteringen legges i arkivet.</p></section>`;
@@ -890,7 +907,7 @@ ${f.bekreftelser.map((b) => `<p>Bekreftet av ${e(b.navn)} ${e(dato(b.tid))}.</p>
     const fnr = mangler2.filter((m) => m.kode === "fodselsnummer" && m.aksjonaer_id);
     const andre = mangler2.filter((m) => !((m.kode === "adresse" || m.kode === "fodselsnummer") && m.aksjonaer_id));
     handling = `<section class="kort kvittering"><h2>Dette mangler f\xF8r oppgaven kan bekreftes</h2>
-${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
+${feil && !levert ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
 ${o.kan_redigere ? adresser.map((m) => `<form class="skjema" data-skjema="adresse"><input type="hidden" name="aksjonaer" value="${e(m.aksjonaer_id)}"><fieldset><legend>${e(m.tekst)}</legend>
 <div class="feltrad"><label class="felt bred"><span>Adresse</span><input name="adresse" autocomplete="street-address" required></label><label class="felt smalt"><span>Postnummer</span><input name="postnr" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="postal-code" required></label><label class="felt"><span>Poststed</span><input name="poststed" autocomplete="address-level2" required></label></div>
 <div><button class="knapp sekundar">Lagre adressen</button></div></fieldset></form>`).join("") : ""}
@@ -906,10 +923,11 @@ ${(o.kan_redigere ? andre : mangler2).length ? `<ul class="liste">${(o.kan_redig
     handling = `<section class="kort kvittering"><h2>Bekreft og send</h2>
 <p class="morkdempet">Dette har portalen utledet fordi ingenting annet er f\xF8rt. Bare du kan vite om det stemmer.</p>
 <div class="erklaringer">${(d.bekreft ?? []).map((b) => `<label class="erklaring"><input type="checkbox" class="hake" data-erklaring="${e(b.kode)}"${avkrysset.includes(b.kode) ? " checked" : ""}><span>${e(b.tekst)}</span></label>`).join("")}</div>
-${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
+${feil && !levert ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
 <div><button type="button" class="knapp primar stor" data-bekreft="${e(f.id)}"${alleKrysset ? "" : " disabled"}>Bekreft og send</button></div>
 <p class="dempet"><strong>Testversjon:</strong> bekreftelsen registreres, men ingenting sendes til Skatteetaten.</p></section>`;
   }
+  if (!ferdig && f.kan_bekrefte) handling += levertEksternt({ f, levert, feil: levert ? feil : null });
   return `${topp}
 <div class="tittelrad"><div><h1>Aksjon\xE6rregisteroppgaven ${e(f.periode)}</h1><p class="dempet">${e(o.navn)}. Fylt ut av portalen fra aksjeeierboken. Frist ${e(dato(f.frist))}.${f.kontrollert_av ? ` Kontrollert av ${e(f.kontrollert_av)}.` : ""}</p></div>${statuschip}</div>
 <section><h2>Selskapet</h2>
@@ -3802,6 +3820,9 @@ end $$;
 // supabase/migrations/0022_altinn_systembruker.sql
 var altinn_systembruker_default = "-- Styrbord: selskapets godkjenning av Styrbord i Altinn (systembruker).\n-- Altinn avgj\xF8r hvem som har myndighet: daglig leder, styreleder eller en tilgangsstyrer godkjenner der.\n-- Styrbord lagrer bare utfallet. Ingen oppgave kan settes til \xABsendt\xBB f\xF8r selskapet har godkjent.\n-- Statusen settes av serveren etter svar fra Altinn, aldri av en innlogget bruker.\n\ncreate table altinn_systembruker (\n  selskap_id uuid primary key references selskap on delete cascade,\n  status text not null default 'venter' check (status in ('venter', 'godkjent', 'avvist', 'trukket')),\n  altinn_id text,                              -- systembrukerens id i Altinn, n\xE5r den finnes\n  bedt_av uuid references person,\n  bedt timestamptz not null default now(),\n  avgjort timestamptz,\n  check ((status = 'venter') = (avgjort is null))\n);\n\n-- Radniv\xE5sikkerhet uten regler: tabellen n\xE5s bare gjennom funksjonene under.\nalter table altinn_systembruker enable row level security;\nrevoke all on altinn_systembruker from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on altinn_systembruker from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on altinn_systembruker from authenticated; end if;\nend $$;\n\ncreate function altinn_godkjent(p_selskap uuid) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select exists (select 1 from altinn_systembruker where selskap_id = p_selskap and status = 'godkjent')\n$$;\n\n-- Serveren registrerer at en foresp\xF8rsel er sendt til Altinn, og hvem i Styrbord som ba om den.\ncreate function altinn_registrer_foresporsel(p_selskap uuid, p_person uuid, p_altinn_id text) returns void\nlanguage plpgsql security definer set search_path = public as $$\nbegin\n  if not exists (select 1 from rolle r where r.selskap_id = p_selskap and r.person_id = p_person\n                 and r.type in ('styreleder', 'daglig_leder') and r.gyldig_til is null) then\n    raise exception 'Bare styreleder og daglig leder kan be om godkjenning i Altinn';\n  end if;\n  insert into altinn_systembruker (selskap_id, status, altinn_id, bedt_av) values (p_selskap, 'venter', nullif(btrim(p_altinn_id), ''), p_person)\n  on conflict (selskap_id) do update set status = 'venter', altinn_id = excluded.altinn_id, bedt_av = excluded.bedt_av, bedt = now(), avgjort = null\n    where altinn_systembruker.status <> 'godkjent';\nend $$;\n\n-- Serveren registrerer svaret fra Altinn.\ncreate function altinn_registrer_svar(p_selskap uuid, p_status text, p_altinn_id text) returns void\nlanguage plpgsql security definer set search_path = public as $$\nbegin\n  if p_status not in ('godkjent', 'avvist', 'trukket') then raise exception 'Ukjent status fra Altinn'; end if;\n  update altinn_systembruker set status = p_status, altinn_id = coalesce(nullif(btrim(p_altinn_id), ''), altinn_id), avgjort = now()\n   where selskap_id = p_selskap;\n  if not found then raise exception 'Det er ikke bedt om godkjenning for dette selskapet'; end if;\nend $$;\n\n-- Ingen oppgave sendes uten at selskapet har godkjent Styrbord i Altinn.\ncreate function forslag_altinn_sperre() returns trigger language plpgsql security definer set search_path = public as $$\nbegin\n  if new.status = 'sendt' and (tg_op = 'INSERT' or old.status is distinct from 'sendt') and not altinn_godkjent(new.selskap_id) then\n    raise exception 'Selskapet har ikke godkjent Styrbord i Altinn. Oppgaven kan ikke sendes.';\n  end if;\n  return new;\nend $$;\n-- Navnet gj\xF8r at den kj\xF8rer etter de andre statussperrene.\ncreate trigger forslag_zz_altinn_sperre before insert or update on forslag\nfor each row execute function forslag_altinn_sperre();\n\n-- Oversikten sier hvor selskapet st\xE5r i Altinn. Bare de som har tilgang til selskapet f\xE5r vite det.\ncreate function altinn_status(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when har_tilgang(p_selskap) then jsonb_build_object(\n      'status', coalesce((select a.status from altinn_systembruker a where a.selskap_id = p_selskap), 'ikke_koblet'),\n      'bedt', (select a.bedt from altinn_systembruker a where a.selskap_id = p_selskap),\n      'avgjort', (select a.avgjort from altinn_systembruker a where a.selskap_id = p_selskap)) end\n$$;\n\nalter function selskap_oversikt(uuid) rename to selskap_oversikt_for_altinn;\ncreate function selskap_oversikt(p_selskap uuid) returns jsonb language sql stable as $$\n  select o || jsonb_strip_nulls(jsonb_build_object('altinn', altinn_status(p_selskap)))\n  from (select selskap_oversikt_for_altinn(p_selskap) as o) x\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['altinn_godkjent(uuid)', 'altinn_registrer_foresporsel(uuid, uuid, text)', 'altinn_registrer_svar(uuid, text, text)', 'selskap_oversikt(uuid)', 'selskap_oversikt_for_altinn(uuid)', 'altinn_status(uuid)', 'forslag_altinn_sperre()'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n  end loop;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then\n    grant execute on function selskap_oversikt(uuid) to authenticated;\n    grant execute on function selskap_oversikt_for_altinn(uuid) to authenticated;\n    grant execute on function altinn_status(uuid) to authenticated;\n    revoke execute on function forslag_altinn_sperre() from authenticated;\n    revoke execute on function altinn_godkjent(uuid) from authenticated;\n    revoke execute on function altinn_registrer_foresporsel(uuid, uuid, text) from authenticated;\n    revoke execute on function altinn_registrer_svar(uuid, text, text) from authenticated;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'service_role') then\n    grant execute on function altinn_registrer_foresporsel(uuid, uuid, text) to service_role;\n    grant execute on function altinn_registrer_svar(uuid, text, text) to service_role;\n    grant execute on function altinn_godkjent(uuid) to service_role;\n  end if;\nend $$;\n";
 
+// supabase/migrations/0023_ekstern_levering.sql
+var ekstern_levering_default = "-- Styrbord: bekreftelse p\xE5 at en oppgave er levert fra et annet system enn Styrbord.\n-- Eier og daglig leder skal kunne se at oppgaven er levert, ogs\xE5 n\xE5r regnskapsbyr\xE5et leverer fra sitt eget program.\n-- Styrbord kan ikke kontrollere dette mot Skatteetaten. Derfor kreves referanse eller kvittering, og det st\xE5r hvem som bekreftet.\n\ncreate table ekstern_levering (\n  forslag_id uuid primary key references forslag on delete cascade,\n  levert_dato date not null,\n  referanse text check (referanse is null or length(referanse) between 1 and 100),\n  dokument_id uuid references dokument on delete set null,     -- kvitteringen, lagt i arkivet\n  bekreftet_av uuid not null references person,\n  via_byra boolean not null default false,\n  tid timestamptz not null default now()\n);\n\n-- Radniv\xE5sikkerhet uten regler: tabellen n\xE5s bare gjennom funksjonene under.\nalter table ekstern_levering enable row level security;\nrevoke all on ekstern_levering from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on ekstern_levering from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on ekstern_levering from authenticated; end if;\nend $$;\n\n-- Styreleder, daglig leder eller et byr\xE5 med fullmakt for oppgaven bekrefter at den er levert et annet sted.\ncreate function bekreft_levert_eksternt(p_forslag uuid, p_dato date, p_referanse text, p_dokument uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare f forslag; v_ref text := nullif(btrim(regexp_replace(coalesce(p_referanse, ''), '\\s+', ' ', 'g')), '');\nbegin\n  select * into f from forslag where id = p_forslag;\n  if f.id is null or min_person_id() is null or not har_tilgang(f.selskap_id) then raise exception 'Fant ikke oppgaven'; end if;\n  if not kan_sende(f.selskap_id, f.type) then raise exception 'Bare styreleder, daglig leder eller et byr\xE5 med fullmakt for oppgaven kan bekrefte at den er levert'; end if;\n  if f.status in ('sendt', 'levert') then raise exception 'Oppgaven er allerede levert'; end if;\n  if p_dato is null then raise exception 'Oppgi datoen oppgaven ble levert'; end if;\n  if p_dato > (now() at time zone 'Europe/Oslo')::date then raise exception 'Leveringsdatoen kan ikke v\xE6re fram i tid'; end if;\n  if f.periode ~ '^[0-9]{4}$' and p_dato < make_date(f.periode::int + 1, 1, 1) and f.type = 'aksjonaerregisteroppgave' then\n    raise exception 'Oppgaven for % kan ikke v\xE6re levert f\xF8r \xE5ret er omme', f.periode;\n  end if;\n  if v_ref is null and p_dokument is null then raise exception 'Oppgi referansen fra kvitteringen, eller last opp kvitteringen'; end if;\n  if length(coalesce(v_ref, 'x')) > 100 then raise exception 'Referansen er for lang'; end if;\n  if p_dokument is not null and not exists (select 1 from dokument d where d.id = p_dokument and d.selskap_id = f.selskap_id and d.kilde = 'opplastet') then\n    raise exception 'Kvitteringen h\xF8rer ikke til dette selskapet';\n  end if;\n  insert into ekstern_levering (forslag_id, levert_dato, referanse, dokument_id, bekreftet_av, via_byra)\n  values (f.id, p_dato, v_ref, p_dokument, min_person_id(), not er_admin(f.selskap_id));\n  update forslag set status = 'levert' where id = f.id;\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (f.selskap_id, min_person_id(), 'bekreftet_levert_eksternt', jsonb_build_object('forslag', f.id, 'dato', p_dato, 'referanse', v_ref, 'dokument', p_dokument));\nend $$;\n\n-- Opplysningene om leveringen, til dem som har tilgang til selskapet.\ncreate function ekstern_levering_info(p_forslag uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select jsonb_build_object('levert_dato', x.levert_dato, 'referanse', x.referanse, 'dokument_id', x.dokument_id,\n      'bekreftet_av', (select navn from person where id = x.bekreftet_av), 'via_byra', x.via_byra, 'tid', x.tid)\n  from ekstern_levering x join forslag f on f.id = x.forslag_id\n  where x.forslag_id = p_forslag and har_tilgang(f.selskap_id)\n$$;\n\nalter function forslag_detalj(uuid, forslag_type) rename to forslag_detalj_grunn;\ncreate function forslag_detalj(p_selskap uuid, p_type forslag_type default 'aksjonaerregisteroppgave') returns jsonb language sql stable as $$\n  select d || jsonb_strip_nulls(jsonb_build_object('ekstern', ekstern_levering_info((d->>'id')::uuid)))\n  from (select forslag_detalj_grunn(p_selskap, p_type) as d) x where d is not null\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['bekreft_levert_eksternt(uuid, date, text, uuid)', 'ekstern_levering_info(uuid)', 'forslag_detalj(uuid, forslag_type)', 'forslag_detalj_grunn(uuid, forslag_type)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -3945,6 +3966,7 @@ async function start() {
     window.addEventListener("hashchange", () => {
       send.avkrysset = [];
       send.feil = null;
+      send.levert = null;
       bokside.feil = bokside.melding = null;
       frist.feil = null;
       tilgang.feil = null;
@@ -3972,13 +3994,14 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default, altinn_systembruker_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default, altinn_systembruker_default, ekstern_levering_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
   window.addEventListener("hashchange", () => {
     send.avkrysset = [];
     send.feil = null;
+    send.levert = null;
     bokside.feil = bokside.melding = null;
     frist.feil = null;
     tilgang.feil = null;
@@ -4395,6 +4418,29 @@ async function sendSkjema(ev) {
       if (skjema.dataset.skjema === "signer") await bruker.rpc("signer_dokument", { dokument: skjema.dataset.dokument, sha256: skjema.dataset.sha });
     } catch (err) {
       sign.feil = String(err?.message ?? err);
+    }
+    await tegn(false);
+    return;
+  }
+  if (skjema.dataset.skjema === "levert-eksternt") {
+    const fil = skjema.querySelector("input[name=fil]")?.files?.[0];
+    send.levert = { dato: f.dato, referanse: f.referanse };
+    try {
+      if (!f.dato) throw new Error("Oppgi datoen oppgaven ble levert.");
+      if (!fil && !(f.referanse ?? "").trim()) throw new Error("Oppgi referansen fra kvitteringen, eller last opp kvitteringen.");
+      let dokument = null;
+      if (fil) {
+        if (fil.size > 5 * 1024 * 1024) throw new Error("Filen er for stor. Grensen er 5 MB.");
+        const ende = (fil.name.split(".").pop() ?? "").toLowerCase();
+        const mime = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" }[ende];
+        if (!mime) throw new Error("Bare PDF, JPEG og PNG kan lastes opp.");
+        dokument = await bruker.rpc("last_opp_dokument", { selskap: selskap2, organ: "selskap", tittel: skjema.dataset.tittel, motedato: f.dato, filnavn: fil.name, mime, base64: tilBase64(new Uint8Array(await fil.arrayBuffer())) });
+      }
+      await bruker.rpc("bekreft_levert_eksternt", { forslag: skjema.dataset.forslag, dato: f.dato, referanse: f.referanse || null, dokument });
+      send.feil = null;
+      send.levert = null;
+    } catch (err) {
+      send.feil = err?.message ?? String(err);
     }
     await tegn(false);
     return;
