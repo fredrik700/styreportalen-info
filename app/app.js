@@ -668,7 +668,7 @@ var LIVE = false;
 var settLive = (pa) => {
   LIVE = Boolean(pa);
 };
-var testbanner = () => LIVE ? `<div class="testbanner" role="note"><strong>Forh\xE5ndsversjon.</strong> Innlogging med BankIDs testmilj\xF8. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</div>` : `<div class="testbanner" role="note"><strong>Testversjon.</strong> Oppdiktede selskaper og personer, unntatt registerdata for Noraq AS. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</div>`;
+var testbanner = () => LIVE ? `<div class="testbanner" role="note"><strong>Forh\xE5ndsversjon.</strong><span class="tb-kort"> Ingenting sendes inn.</span><span class="tb-mer"> Innlogging med BankIDs testmilj\xF8. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</span></div>` : `<div class="testbanner" role="note"><strong>Testversjon.</strong><span class="tb-kort"> Oppdiktede data. Ingenting sendes inn.</span><span class="tb-mer"> Oppdiktede selskaper og personer, unntatt registerdata for Noraq AS. Ingenting sendes til Br\xF8nn\xF8ysund eller Skatteetaten.</span></div>`;
 function loggInn(personer, { bankid: bankid2 = false, feil = null, ukjent = null, invitasjon = false } = {}) {
   return `${testbanner()}<div class="login">
 <div class="login-venstre"><a class="merke" href="#/">${LOGO}<span>styrbord</span></a>
@@ -3860,6 +3860,10 @@ var roller_default = {
 
 // app/src/main.js
 var rot = document.getElementById("app");
+new MutationObserver(() => {
+  const nav = rot.querySelector(".meny nav"), valgt = nav?.querySelector('a[aria-current="page"]');
+  if (valgt && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = valgt.offsetLeft - (nav.clientWidth - valgt.offsetWidth) / 2;
+}).observe(rot, { childList: true });
 var LIVE2 = typeof __STYRBORD_LIVE__ !== "undefined" ? __STYRBORD_LIVE__ : null;
 settLive(LIVE2);
 var leggTil = { feil: null, melding: null };

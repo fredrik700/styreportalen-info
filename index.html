@@ -101,7 +101,7 @@
   .chip { font-size: 14px; font-weight: 650; padding: 4px 10px; border-radius: 99px; }
   .chip.na { background: #DDF1E7; color: #0F4F36; } .chip.kommer { background: #F6ECD4; color: #5C4300; }
 
-  .to { display: grid; gap: 40px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: center; }
+  .to { display: grid; gap: 40px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); align-items: center; }
   .to img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--linje); display: block; }
   .punkt { list-style: none; padding: 0; margin: 20px 0 0; }
   .punkt li { padding: 12px 0 12px 34px; border-top: 1px solid var(--linje); position: relative; color: var(--gra); }
