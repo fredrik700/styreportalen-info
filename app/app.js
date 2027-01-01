@@ -32,6 +32,9 @@ var RPC = {
   lag_dokument: { sql: "select lag_dokument($1::uuid, $2, $3, $4, $5::dokument_organ, $6::date) as v", verdi: true, args: ["selskap", "type", "tittel", "innhold", "organ", "motedato"] },
   selskap_arkiv: { sql: "select selskap_arkiv($1::uuid) as v", verdi: true, args: ["selskap"] },
   arkiv_dokument: { sql: "select arkiv_dokument($1::uuid) as v", verdi: true, args: ["dokument"] },
+  selskap_abonnement: { sql: "select selskap_abonnement($1::uuid) as v", verdi: true, args: ["selskap"] },
+  bestill_abonnement: { sql: "select bestill_abonnement($1::uuid, $2, $3) as v", verdi: true, args: ["selskap", "modul", "periode"] },
+  avslutt_abonnement: { sql: "select avslutt_abonnement($1::uuid, $2)::text as v", verdi: true, args: ["selskap", "modul"] },
   bekreft_levert_eksternt: { sql: "select bekreft_levert_eksternt($1::uuid, $2::date, $3, $4::uuid)", args: ["forslag", "dato", "referanse", "dokument"] },
   last_opp_dokument: { sql: "select last_opp_dokument($1::uuid, $2::dokument_organ, $3, $4::date, $5, $6, $7) as v", verdi: true, args: ["selskap", "organ", "tittel", "motedato", "filnavn", "mime", "base64"] },
   dokument_fil_hent: { sql: "select dokument_fil_hent($1::uuid) as v", verdi: true, args: ["dokument"] },
@@ -296,6 +299,7 @@ async function leggInnTestdata(db, { noraqEnhet, noraqRoller }) {
   for (const s of [noraq, fjordlys, holding, nordvik, kaikanten, bryggekanten, lie]) await db.query("select lag_aksjonaeroppgave($1, 2026)", [s]);
   for (const s of [noraq, fjordlys, holding, nordvik, kaikanten, bryggekanten, lie]) await opprettFrister(db, s, 2027);
   await db.query(`update forslag set status = 'levert' where selskap_id = $1`, [lie]);
+  await db.query(`update privat.innstilling set verdi = 'ja' where navn = 'abonnement_testmodus'`);
   await db.query(`insert into altinn_systembruker (selskap_id, status, avgjort) values ($1, 'godkjent', now())`, [lie]);
   return { noraq, fjordlys, nordvik, holding, kaikanten, bryggekanten, lie, byra: byra2 };
 }
@@ -697,7 +701,8 @@ var MENY = [
   ["Dokumenter", "dokumenter"],
   ["Innsending", "innsending"],
   ["Revisor", "revisor"],
-  ["Personer og tilgang", "personer"]
+  ["Personer og tilgang", "personer"],
+  ["Abonnement", "abonnement"]
 ];
 var mitt = (o) => ({ kan_invitere: o.kan_invitere, venter_min_signatur: o.venter_min_signatur, id: o.id, navn: o.navn, fullmakt: o.fullmakt, niva: o.niva, aksjonaer: o.aksjonaer, bare_aksjonaer: o.bare_aksjonaer, roller: o.roller.filter((r) => r.meg).map((r) => r.type) });
 function toppMeny(meg2, s, aktiv = "Oversikt") {
@@ -1347,12 +1352,26 @@ ${ny.feil ? `<p class="varsel-feil" role="alert">${e(ny.feil)}</p>` : ""}
 <p class="dempet">P\xE5 neste side velger du hvem som skal signere, ogs\xE5 personer uten rolle i selskapet. Teksten l\xE5ses n\xE5r dokumentet sendes.</p>
 <div><button class="knapp primar">Lagre og velg hvem som skal signere</button></div></form></details></section>`;
 }
-function signering({ meg: meg2, o, liste: alle, ny = {} }) {
+function signatarbrikke(x, d, { o, base, kanPurre }) {
+  if (x.signert_tid) return `<li class="signatar signert"><span class="signmerke" aria-hidden="true">\u2713</span><span><span class="signnavn">${e(x.navn)}</span><span class="signnar">Signert ${e(dato(String(x.signert_tid).slice(0, 10)))}</span></span></li>`;
+  const purr = kanPurre && !x.meg ? purring(x, d, o, base) : null;
+  return `<li class="signatar venter"><span class="signmerke" aria-hidden="true">\u2026</span><span><span class="signnavn">${e(x.navn)}</span><span class="signnar">${d.status === "til_signering" ? "Har ikke signert" : "Skal signere"}</span></span>${purr ? `<a class="purr" href="${e(purr.href)}" aria-label="Purr p\xE5 ${e(x.navn)}">Purr</a>` : ""}</li>`;
+}
+function purring(x, d, o, base) {
+  const fornavn = String(x.navn).split(" ")[0];
+  const tekst2 = `Hei ${fornavn}. \xAB${d.tittel}\xBB for ${o.navn} venter p\xE5 din signatur i Styrbord: ${base}#/signer/${d.id}`;
+  if (x.epost) return { kanal: "epost", href: `mailto:${encodeURIComponent(x.epost)}?subject=${encodeURIComponent(`Venter p\xE5 din signatur: ${d.tittel}`)}&body=${encodeURIComponent(tekst2)}` };
+  if (x.mobil) return { kanal: "sms", href: `sms:${encodeURIComponent(x.mobil)}?&body=${encodeURIComponent(tekst2)}` };
+  return { kanal: "epost", href: `mailto:?subject=${encodeURIComponent(`Venter p\xE5 din signatur: ${d.tittel}`)}&body=${encodeURIComponent(tekst2)}` };
+}
+function signering({ meg: meg2, o, liste: alle, ny = {}, base = "" }) {
   const liste = { ...alle, dokumenter: alle.dokumenter.filter((d) => d.status !== "arkivert") };
   const mine = liste.dokumenter.filter((d) => d.min_tur);
-  const tabell = (rader) => `<div class="kort rull"><table class="t" style="min-width: 720px">
-<thead><tr><th scope="col" style="width: 40%">Dokument</th><th scope="col" style="width: 20%">Status</th><th scope="col" style="width: 20%">Signert</th><th scope="col" style="width: 20%">Opprettet</th></tr></thead>
-<tbody>${rader.map((d) => `<tr><th scope="row"><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">${e(d.tittel)}</a>${DOKSLAG[d.type] && d.type !== "dokument" ? `<div class="dempet normal">${DOKSLAG[d.type]}</div>` : ""}</th><td>${chip(...DOKSTATUS[d.status])}${d.inviterte?.length ? `<div class="dempet">Venter p\xE5 innlogging: ${e(d.inviterte.join(", "))}</div>` : ""}</td><td>${d.signatarer.length ? e(signertAv(d)) : "\u2013"}</td><td>${e(dato(String(d.opprettet).slice(0, 10)))}</td></tr>`).join("")}</tbody></table></div>`;
+  const tabell = (rader) => `<ul class="signliste">${rader.map((d) => {
+    const venter = d.status === "til_signering";
+    return `<li class="signrad"><div class="signtopp"><div><a class="signtittel" href="#/selskap/${e(o.id)}/signering/${e(d.id)}">${e(d.tittel)}</a>${DOKSLAG[d.type] && d.type !== "dokument" ? `<div class="dempet">${DOKSLAG[d.type]}</div>` : ""}</div><div class="signstatus">${chip(...DOKSTATUS[d.status])}<div class="dempet">Opprettet ${e(dato(String(d.opprettet).slice(0, 10)))}</div></div></div>
+${d.signatarer.length || d.inviterte?.length ? `<ul class="signatarer" aria-label="${e(signertAv(d))} har signert">${d.signatarer.map((x) => signatarbrikke(x, d, { o, base, kanPurre: liste.kan_purre && venter })).join("")}${(d.inviterte ?? []).map((n) => `<li class="signatar venter"><span class="signmerke" aria-hidden="true">\u2026</span><span><span class="signnavn">${e(n)}</span><span class="signnar">Har ikke logget inn enn\xE5</span></span></li>`).join("")}</ul>` : ""}</li>`;
+  }).join("")}</ul>`;
   return `${testbanner()}${toppMeny(meg2, mitt(o), "Signering")}<main class="innhold">
 <div class="tittelrad"><div><h1>Signering</h1><p class="dempet">${e(o.navn)}. Alt som skal signeres, samlet: avtaler, styrets protokoller og generalforsamlingens.</p></div></div>
 ${mine.length ? `<section><div class="kort tomt"><p><strong>${e(flertall(mine.length, "dokument venter", "dokumenter venter"))} p\xE5 din signatur.</strong></p>${mine.map((d) => `<p><a href="#/selskap/${e(o.id)}/signering/${e(d.id)}">${e(d.tittel)}</a></p>`).join("")}</div></section>` : ""}
@@ -1646,6 +1665,37 @@ function ingenTilgang(meg2) {
 <div class="kort tomt"><p>Selskapet finnes ikke blant dine, eller du har ikke f\xE5tt tilgang til det.</p><p><a href="#/selskaper">Til mine selskaper</a></p></div></section></main>`;
 }
 var MENYSTIER = Object.fromEntries(MENY.map(([navn, sti]) => [sti, navn]));
+var MODULER = {
+  grunn: { navn: "Styrbord grunnpris", pris: 39, enhet: "per bruker per m\xE5ned", punkter: ["Styreportal, aksjeeierbok, frister, arkiv og innsending", "Signering av protokoller fra styret og generalforsamlingen", "Regnskapsf\xF8rer og revisor betaler ingenting"] },
+  signering: { navn: "Signering av avtaler", pris: 39, enhet: "per bruker som sender, per m\xE5ned", punkter: ["Arbeidsavtaler, kundeavtaler og andre dokumenter", "Den som bare signerer, betaler ingenting", "Kan brukes uten resten av portalen"] }
+};
+function abonnement({ meg: meg2, o, a, feil = null, melding = null }) {
+  const topp = `${testbanner()}${toppMeny(meg2, mitt(o), "Abonnement")}<main class="innhold">
+<div class="tittelrad"><div><h1>Abonnement</h1><p class="dempet">${e(o.navn)} er abonnent og f\xE5r fakturaen. Regnskapsf\xF8rer og revisor betaler ingenting.</p></div></div>`;
+  if (!a) return `${topp}<div class="kort tomt"><p>Du har ikke tilgang til abonnementet for dette selskapet.</p></div></main>`;
+  const aktiv = (m) => m.status === "aktiv";
+  const grunn = a.moduler.find((m) => m.modul === "grunn"), sign2 = a.moduler.find((m) => m.modul === "signering");
+  const sum = (aktiv(grunn) ? a.brukere * MODULER.grunn.pris : 0) + (aktiv(sign2) ? a.forbruk.sendere * MODULER.signering.pris : 0);
+  const kortet = (m) => {
+    const M = MODULER[m.modul];
+    const [tekst2, type] = m.status === "aktiv" ? m.avsluttes ? [`Sagt opp, varer til ${dato(m.avsluttes)}`, "venter"] : ["Aktiv", "ok"] : m.status === "venter" ? ["Venter p\xE5 betaling", "venter"] : ["Ikke bestilt", "noytral"];
+    return `<article class="kort modulkort"><div class="modultopp"><h3>${e(M.navn)}</h3>${chip(tekst2, type)}</div>
+<p class="modulpris"><strong>${e(kr2(M.pris))}</strong> <span class="dempet">${e(M.enhet)}</span></p>
+<ul class="liste">${M.punkter.map((x) => `<li>${e(x)}</li>`).join("")}</ul>
+${m.status === "aktiv" ? `<p class="dempet">${m.periode === "ar" ? "Betales per \xE5r." : "Betales per m\xE5ned."}${m.bestilt_av ? ` Bestilt av ${e(m.bestilt_av)}.` : ""}</p>` : ""}
+${!a.kan_endre ? "" : m.status === "aktiv" && !m.avsluttes ? `<div><button type="button" class="knapp sekundar" data-avslutt-modul="${e(m.modul)}">Avslutt abonnement</button></div>` : m.status === "venter" ? `<div><button type="button" class="knapp sekundar" data-avslutt-modul="${e(m.modul)}">Trekk bestillingen</button></div>` : `<form class="skjema" data-skjema="bestill-modul"><input type="hidden" name="modul" value="${e(m.modul)}"><fieldset class="valgrad"><legend class="sr">Betaling</legend><label><input type="radio" name="periode" value="maned" checked> Per m\xE5ned</label><label><input type="radio" name="periode" value="ar"> Per \xE5r, to m\xE5neder gratis</label></fieldset><div><button class="knapp primar" type="submit">Abonner</button></div></form>`}</article>`;
+  };
+  return `${topp}
+${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}${melding ? `<p class="varsel-info" role="status">${e(melding)}</p>` : ""}
+<section><h2>Moduler</h2><div class="modulrad">${a.moduler.map(kortet).join("")}</div>
+${a.kan_endre ? "" : '<p class="dempet">Bare styreleder og daglig leder kan bestille eller si opp for selskapet.</p>'}
+<p class="dempet">${a.testmodus ? "<strong>Testversjon:</strong> bestillingen blir aktiv med en gang, og ingen betaler noe." : "Betaling er ikke \xE5pnet enn\xE5. En bestilling blir st\xE5ende som \xABVenter p\xE5 betaling\xBB og koster ingenting."}</p></section>
+<section><h2>Forbruk denne m\xE5neden</h2>
+<dl class="fakta"><div><dt>Brukere i selskapet</dt><dd>${e(tall(a.brukere))}</dd></div><div><dt>Brukere som har sendt avtaler</dt><dd>${e(tall(a.forbruk.sendere))}</dd></div><div><dt>Signaturer</dt><dd>${e(tall(a.forbruk.signaturer))}</dd></div><div><dt>Ansl\xE5tt pris per m\xE5ned</dt><dd>${e(kr2(sum))}</dd></div></dl>
+<p class="dempet">Anslaget er uten merverdiavgift og f\xF8lger modulene som er aktive. Brukere er alle med rolle eller tilgang i selskapet. Regnskapsbyr\xE5 med fullmakt telles ikke.</p></section>
+<section><h2>Faktureringshistorikk</h2><div class="kort tomt"><p>Ingen fakturaer enn\xE5.</p></div></section>
+</main>`;
+}
 
 // src/kravsjekk.mjs
 var BRREG_GF = "https://www.brreg.no/?p=13330";
@@ -3823,6 +3873,12 @@ var altinn_systembruker_default = "-- Styrbord: selskapets godkjenning av Styrbo
 // supabase/migrations/0023_ekstern_levering.sql
 var ekstern_levering_default = "-- Styrbord: bekreftelse p\xE5 at en oppgave er levert fra et annet system enn Styrbord.\n-- Eier og daglig leder skal kunne se at oppgaven er levert, ogs\xE5 n\xE5r regnskapsbyr\xE5et leverer fra sitt eget program.\n-- Styrbord kan ikke kontrollere dette mot Skatteetaten. Derfor kreves referanse eller kvittering, og det st\xE5r hvem som bekreftet.\n\ncreate table ekstern_levering (\n  forslag_id uuid primary key references forslag on delete cascade,\n  levert_dato date not null,\n  referanse text check (referanse is null or length(referanse) between 1 and 100),\n  dokument_id uuid references dokument on delete set null,     -- kvitteringen, lagt i arkivet\n  bekreftet_av uuid not null references person,\n  via_byra boolean not null default false,\n  tid timestamptz not null default now()\n);\n\n-- Radniv\xE5sikkerhet uten regler: tabellen n\xE5s bare gjennom funksjonene under.\nalter table ekstern_levering enable row level security;\nrevoke all on ekstern_levering from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on ekstern_levering from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on ekstern_levering from authenticated; end if;\nend $$;\n\n-- Styreleder, daglig leder eller et byr\xE5 med fullmakt for oppgaven bekrefter at den er levert et annet sted.\ncreate function bekreft_levert_eksternt(p_forslag uuid, p_dato date, p_referanse text, p_dokument uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare f forslag; v_ref text := nullif(btrim(regexp_replace(coalesce(p_referanse, ''), '\\s+', ' ', 'g')), '');\nbegin\n  select * into f from forslag where id = p_forslag;\n  if f.id is null or min_person_id() is null or not har_tilgang(f.selskap_id) then raise exception 'Fant ikke oppgaven'; end if;\n  if not kan_sende(f.selskap_id, f.type) then raise exception 'Bare styreleder, daglig leder eller et byr\xE5 med fullmakt for oppgaven kan bekrefte at den er levert'; end if;\n  if f.status in ('sendt', 'levert') then raise exception 'Oppgaven er allerede levert'; end if;\n  if p_dato is null then raise exception 'Oppgi datoen oppgaven ble levert'; end if;\n  if p_dato > (now() at time zone 'Europe/Oslo')::date then raise exception 'Leveringsdatoen kan ikke v\xE6re fram i tid'; end if;\n  if f.periode ~ '^[0-9]{4}$' and p_dato < make_date(f.periode::int + 1, 1, 1) and f.type = 'aksjonaerregisteroppgave' then\n    raise exception 'Oppgaven for % kan ikke v\xE6re levert f\xF8r \xE5ret er omme', f.periode;\n  end if;\n  if v_ref is null and p_dokument is null then raise exception 'Oppgi referansen fra kvitteringen, eller last opp kvitteringen'; end if;\n  if length(coalesce(v_ref, 'x')) > 100 then raise exception 'Referansen er for lang'; end if;\n  if p_dokument is not null and not exists (select 1 from dokument d where d.id = p_dokument and d.selskap_id = f.selskap_id and d.kilde = 'opplastet') then\n    raise exception 'Kvitteringen h\xF8rer ikke til dette selskapet';\n  end if;\n  insert into ekstern_levering (forslag_id, levert_dato, referanse, dokument_id, bekreftet_av, via_byra)\n  values (f.id, p_dato, v_ref, p_dokument, min_person_id(), not er_admin(f.selskap_id));\n  update forslag set status = 'levert' where id = f.id;\n  insert into logg (selskap_id, person_id, handling, detaljer)\n  values (f.selskap_id, min_person_id(), 'bekreftet_levert_eksternt', jsonb_build_object('forslag', f.id, 'dato', p_dato, 'referanse', v_ref, 'dokument', p_dokument));\nend $$;\n\n-- Opplysningene om leveringen, til dem som har tilgang til selskapet.\ncreate function ekstern_levering_info(p_forslag uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select jsonb_build_object('levert_dato', x.levert_dato, 'referanse', x.referanse, 'dokument_id', x.dokument_id,\n      'bekreftet_av', (select navn from person where id = x.bekreftet_av), 'via_byra', x.via_byra, 'tid', x.tid)\n  from ekstern_levering x join forslag f on f.id = x.forslag_id\n  where x.forslag_id = p_forslag and har_tilgang(f.selskap_id)\n$$;\n\nalter function forslag_detalj(uuid, forslag_type) rename to forslag_detalj_grunn;\ncreate function forslag_detalj(p_selskap uuid, p_type forslag_type default 'aksjonaerregisteroppgave') returns jsonb language sql stable as $$\n  select d || jsonb_strip_nulls(jsonb_build_object('ekstern', ekstern_levering_info((d->>'id')::uuid)))\n  from (select forslag_detalj_grunn(p_selskap, p_type) as d) x where d is not null\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['bekreft_levert_eksternt(uuid, date, text, uuid)', 'ekstern_levering_info(uuid)', 'forslag_detalj(uuid, forslag_type)', 'forslag_detalj_grunn(uuid, forslag_type)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
 
+// supabase/migrations/0024_abonnement.sql
+var abonnement_default = "-- Styrbord: abonnement per selskap og modul.\n-- Selskapet er abonnent og f\xE5r fakturaen. Regnskapsf\xF8rer og revisor betaler ikke.\n-- En innlogget bruker kan bestille og si opp, men kan aldri selv sette et abonnement som aktivt:\n-- det gj\xF8r serveren n\xE5r betalingen er bekreftet. Unntaket er testmodus, som bare er sl\xE5tt p\xE5 i testversjonen.\n\ncreate table abonnement (\n  selskap_id uuid not null references selskap on delete cascade,\n  modul text not null check (modul in ('grunn', 'signering')),\n  status text not null default 'venter' check (status in ('venter', 'aktiv', 'avsluttet')),\n  periode text not null default 'maned' check (periode in ('maned', 'ar')),\n  betaling text not null default 'kort' check (betaling in ('kort', 'faktura')),\n  bestilt_av uuid references person,\n  bestilt timestamptz not null default now(),\n  aktiv_fra timestamptz,\n  avsluttes date,                               -- satt n\xE5r abonnementet er sagt opp: siste dag med tilgang\n  ekstern_id text,                              -- abonnementets id hos betalingsleverand\xF8ren\n  primary key (selskap_id, modul),\n  check (status <> 'aktiv' or aktiv_fra is not null)\n);\n\nalter table abonnement enable row level security;\nrevoke all on abonnement from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on abonnement from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on abonnement from authenticated; end if;\nend $$;\n\ninsert into privat.innstilling (navn, verdi) values ('abonnement_testmodus', 'nei'), ('krev_abonnement', 'nei') on conflict (navn) do nothing;\n\ncreate function privat_innstilling(p_navn text) returns text\nlanguage sql stable security definer set search_path = public as $$\n  select verdi from privat.innstilling where navn = p_navn\n$$;\n\n-- Hvem som teller som bruker i selskapet: alle med gjeldende rolle eller aktiv tilgang. Byr\xE5 med fullmakt teller ikke.\ncreate function abonnement_brukere(p_selskap uuid) returns int\nlanguage sql stable security definer set search_path = public as $$\n  select count(*)::int from (\n    select person_id from rolle where selskap_id = p_selskap and gyldig_til is null\n    union\n    select person_id from tilgang where selskap_id = p_selskap and status = 'aktiv') x\n$$;\n\ncreate function har_modul(p_selskap uuid, p_modul text) returns boolean\nlanguage sql stable security definer set search_path = public as $$\n  select exists (select 1 from abonnement a where a.selskap_id = p_selskap and a.modul = p_modul and a.status = 'aktiv'\n                 and (a.avsluttes is null or a.avsluttes >= (now() at time zone 'Europe/Oslo')::date))\n$$;\n\n-- Oversikten over abonnementet, til alle som har tilgang til selskapet.\ncreate function selskap_abonnement(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when har_tilgang(p_selskap) then jsonb_build_object(\n    'kan_endre', er_admin(p_selskap),\n    'brukere', abonnement_brukere(p_selskap),\n    'testmodus', privat_innstilling('abonnement_testmodus') = 'ja',\n    'moduler', (select jsonb_agg(jsonb_build_object('modul', m.modul, 'status', coalesce(a.status, 'ingen'), 'periode', a.periode, 'betaling', a.betaling,\n        'aktiv_fra', a.aktiv_fra, 'avsluttes', a.avsluttes, 'bestilt_av', (select navn from person where id = a.bestilt_av)) order by m.nr)\n      from (values (1, 'grunn'), (2, 'signering')) m(nr, modul) left join abonnement a on a.selskap_id = p_selskap and a.modul = m.modul),\n    'forbruk', jsonb_build_object(\n      'maned', to_char((now() at time zone 'Europe/Oslo')::date, 'YYYY-MM'),\n      'signaturer', (select count(*)::int from signatur g join dokument d on d.id = g.dokument_id\n                     where d.selskap_id = p_selskap and date_trunc('month', g.signert_tid at time zone 'Europe/Oslo') = date_trunc('month', now() at time zone 'Europe/Oslo')),\n      'avtalesignaturer', (select count(*)::int from signatur g join dokument d on d.id = g.dokument_id\n                     where d.selskap_id = p_selskap and d.organ = 'avtale' and date_trunc('month', g.signert_tid at time zone 'Europe/Oslo') = date_trunc('month', now() at time zone 'Europe/Oslo')),\n      'sendere', (select count(distinct d.opprettet_av)::int from dokument d\n                  where d.selskap_id = p_selskap and d.organ = 'avtale' and d.kilde = 'portal' and d.status in ('til_signering', 'signert', 'arkivert')\n                    and date_trunc('month', d.opprettet at time zone 'Europe/Oslo') = date_trunc('month', now() at time zone 'Europe/Oslo')))\n  ) end\n$$;\n\n-- Styreleder eller daglig leder bestiller en modul for selskapet.\ncreate function bestill_abonnement(p_selskap uuid, p_modul text, p_periode text) returns text\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_test boolean := privat_innstilling('abonnement_testmodus') = 'ja';\nbegin\n  if min_person_id() is null or not har_tilgang(p_selskap) then raise exception 'Fant ikke selskapet'; end if;\n  if not er_admin(p_selskap) then raise exception 'Bare styreleder og daglig leder kan bestille for selskapet'; end if;\n  if p_modul not in ('grunn', 'signering') then raise exception 'Ukjent modul'; end if;\n  if p_periode not in ('maned', 'ar') then raise exception 'Velg m\xE5nedlig eller \xE5rlig betaling'; end if;\n  if har_modul(p_selskap, p_modul) and not exists (select 1 from abonnement where selskap_id = p_selskap and modul = p_modul and avsluttes is not null) then\n    raise exception 'Selskapet har allerede denne modulen';\n  end if;\n  insert into abonnement (selskap_id, modul, status, periode, bestilt_av, aktiv_fra)\n  values (p_selskap, p_modul, case when v_test then 'aktiv' else 'venter' end, p_periode, min_person_id(), case when v_test then now() end)\n  on conflict (selskap_id, modul) do update set status = case when v_test then 'aktiv' else case when abonnement.status = 'aktiv' then 'aktiv' else 'venter' end end,\n    periode = excluded.periode, bestilt_av = excluded.bestilt_av, bestilt = now(), avsluttes = null,\n    aktiv_fra = case when v_test then now() else abonnement.aktiv_fra end;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (p_selskap, min_person_id(), 'abonnement_bestilt', jsonb_build_object('modul', p_modul, 'periode', p_periode));\n  return case when v_test then 'aktiv' else 'venter' end;\nend $$;\n\n-- Oppsigelse: tilgangen varer ut perioden som er betalt.\ncreate function avslutt_abonnement(p_selskap uuid, p_modul text) returns date\nlanguage plpgsql security definer set search_path = public as $$\ndeclare a abonnement; v_dag date := (now() at time zone 'Europe/Oslo')::date; v_slutt date;\nbegin\n  if min_person_id() is null or not har_tilgang(p_selskap) then raise exception 'Fant ikke selskapet'; end if;\n  if not er_admin(p_selskap) then raise exception 'Bare styreleder og daglig leder kan si opp for selskapet'; end if;\n  select * into a from abonnement where selskap_id = p_selskap and modul = p_modul;\n  if a.selskap_id is null or a.status = 'avsluttet' then raise exception 'Selskapet har ikke denne modulen'; end if;\n  if a.status = 'venter' then\n    delete from abonnement where selskap_id = p_selskap and modul = p_modul;\n    v_slutt := v_dag;\n  else\n    if a.avsluttes is not null then raise exception 'Modulen er allerede sagt opp'; end if;\n    v_slutt := case when a.periode = 'ar' then ((a.aktiv_fra at time zone 'Europe/Oslo')::date\n        + make_interval(years => (extract(year from age(v_dag, (a.aktiv_fra at time zone 'Europe/Oslo')::date))::int + 1)))::date - 1\n      else (date_trunc('month', v_dag) + interval '1 month')::date - 1 end;\n    update abonnement set avsluttes = v_slutt where selskap_id = p_selskap and modul = p_modul;\n  end if;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (p_selskap, min_person_id(), 'abonnement_sagt_opp', jsonb_build_object('modul', p_modul, 'siste_dag', v_slutt));\n  return v_slutt;\nend $$;\n\n-- Serveren setter status n\xE5r betalingsleverand\xF8ren har bekreftet betaling, oppsigelse eller manglende betaling.\ncreate function abonnement_sett(p_selskap uuid, p_modul text, p_status text, p_periode text, p_betaling text, p_ekstern_id text) returns void\nlanguage plpgsql security definer set search_path = public as $$\nbegin\n  if p_status not in ('aktiv', 'avsluttet') then raise exception 'Ukjent status'; end if;\n  insert into abonnement (selskap_id, modul, status, periode, betaling, aktiv_fra, ekstern_id)\n  values (p_selskap, p_modul, p_status, coalesce(p_periode, 'maned'), coalesce(p_betaling, 'kort'), now(), p_ekstern_id)\n  on conflict (selskap_id, modul) do update set status = excluded.status, periode = coalesce(p_periode, abonnement.periode), betaling = coalesce(p_betaling, abonnement.betaling),\n    aktiv_fra = case when excluded.status = 'aktiv' then coalesce(abonnement.aktiv_fra, now()) else abonnement.aktiv_fra end,\n    ekstern_id = coalesce(p_ekstern_id, abonnement.ekstern_id);\nend $$;\n\n-- N\xE5r abonnement kreves, kan avtaler bare sendes til signering av selskap som har signeringsmodulen.\n-- Protokoller fra styret og generalforsamlingen er med i grunnprisen og rammes ikke.\ncreate function dokument_modul_sperre() returns trigger language plpgsql security definer set search_path = public as $$\nbegin\n  if new.status = 'til_signering' and old.status is distinct from 'til_signering' and new.organ = 'avtale'\n     and privat_innstilling('krev_abonnement') = 'ja' and not har_modul(new.selskap_id, 'signering') then\n    raise exception 'Selskapet har ikke modulen \xABSignering av avtaler\xBB. Styreleder eller daglig leder kan bestille den under Abonnement.';\n  end if;\n  return new;\nend $$;\ncreate trigger dokument_zz_modul_sperre before update on dokument for each row execute function dokument_modul_sperre();\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['privat_innstilling(text)', 'abonnement_brukere(uuid)', 'har_modul(uuid, text)', 'selskap_abonnement(uuid)', 'bestill_abonnement(uuid, text, text)',\n                           'avslutt_abonnement(uuid, text)', 'abonnement_sett(uuid, text, text, text, text, text)', 'dokument_modul_sperre()'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('revoke execute on function %s from authenticated', f); end if;\n  end loop;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then\n    grant execute on function selskap_abonnement(uuid) to authenticated;\n    grant execute on function bestill_abonnement(uuid, text, text) to authenticated;\n    grant execute on function avslutt_abonnement(uuid, text) to authenticated;\n  end if;\n  if exists (select 1 from pg_roles where rolname = 'service_role') then\n    grant execute on function abonnement_sett(uuid, text, text, text, text, text) to service_role;\n    grant execute on function har_modul(uuid, text) to service_role;\n  end if;\nend $$;\n";
+
+// supabase/migrations/0025_signatarstatus.sql
+var signatarstatus_default = "-- Styrbord: signeringslisten viser hvem som har signert og hvem som gjenst\xE5r, med fullt navn.\n-- Styreleder og daglig leder f\xE5r ogs\xE5 e-post og mobil til dem som gjenst\xE5r, s\xE5 de kan purre.\n-- Andre f\xE5r bare navnene: kontaktopplysninger deles ikke med alle som har tilgang til selskapet.\n\ncreate or replace function selskap_dokumenter(p_selskap uuid) returns jsonb language sql stable as $$\n  select jsonb_build_object(\n    'kan_redigere', kan_redigere(p_selskap),\n    'kan_purre', er_admin(p_selskap),\n    'kan_signere', coalesce((select jsonb_agg(jsonb_build_object('person_id', p.id, 'navn', p.navn, 'rolle', r.type) order by r.type, p.navn)\n        from (select distinct on (person_id) person_id, type from rolle where selskap_id = p_selskap and gyldig_til is null and person_id is not null order by person_id, type) r\n        join person p on p.id = r.person_id), '[]'),\n    'dokumenter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', d.id, 'type', d.type, 'organ', d.organ,\n        'inviterte', coalesce((select jsonb_agg(i.navn order by i.navn) from invitasjon_venter(d.id) i), '[]'), 'tittel', d.tittel, 'status', d.status, 'opprettet', d.opprettet, 'sendt_tid', d.sendt_tid, 'signert_tid', d.signert_tid,\n        'min_tur', d.status = 'til_signering' and exists (select 1 from signatar s where s.dokument_id = d.id and s.person_id = min_person_id())\n                   and not exists (select 1 from signatur g where g.dokument_id = d.id and g.person_id = min_person_id()),\n        'signatarer', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('navn', p.navn, 'signert_tid', g.signert_tid, 'metode', g.metode,\n              'meg', case when p.id = min_person_id() then true end,\n              'epost', case when g.person_id is null and d.status = 'til_signering' and er_admin(p_selskap) then p.epost end,\n              'mobil', case when g.person_id is null and d.status = 'til_signering' and er_admin(p_selskap) then p.mobil end)) order by p.navn)\n            from signatar s join person p on p.id = s.person_id left join signatur g on g.dokument_id = s.dokument_id and g.person_id = s.person_id\n            where s.dokument_id = d.id), '[]')) order by d.opprettet desc)\n      from dokument d where d.selskap_id = p_selskap), '[]'))\n$$;\n";
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -3872,6 +3928,7 @@ var uid = null;
 var meg = null;
 var byra = { filter: "alle", valgt: [], resultat: null };
 var send = { avkrysset: [], feil: null };
+var abo = { feil: null, melding: null };
 var bokside = { feil: null, melding: null };
 var frist = { feil: null };
 var tilgang = { feil: null, ny: null, invFeil: null, melding: null };
@@ -3998,7 +4055,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default, altinn_systembruker_default, ekstern_levering_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default, enkel_signering_default, altinn_systembruker_default, ekstern_levering_default, abonnement_default, signatarstatus_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
@@ -4111,6 +4168,19 @@ async function klikk(ev) {
   if (er) {
     send.avkrysset = er.checked ? [...send.avkrysset, er.dataset.erklaring] : send.avkrysset.filter((x) => x !== er.dataset.erklaring);
     send.feil = null;
+    await tegn(false);
+    return;
+  }
+  const am = ev.target.closest("[data-avslutt-modul]");
+  if (am) {
+    const selskapId = location.hash.split("/")[2];
+    try {
+      const siste = await app.som(uid).rpc("avslutt_abonnement", { selskap: selskapId, modul: am.dataset.avsluttModul });
+      abo.feil = null;
+      abo.melding = `Sagt opp. Siste dag med tilgang er ${dato(String(siste))}.`;
+    } catch (err) {
+      abo.feil = err?.message ?? String(err);
+    }
     await tegn(false);
     return;
   }
@@ -4426,6 +4496,17 @@ async function sendSkjema(ev) {
     await tegn(false);
     return;
   }
+  if (skjema.dataset.skjema === "bestill-modul") {
+    try {
+      const status = await bruker.rpc("bestill_abonnement", { selskap: selskap2, modul: f.modul, periode: f.periode || "maned" });
+      abo.feil = null;
+      abo.melding = status === "aktiv" ? "Modulen er aktiv." : "Bestillingen er registrert. Den blir aktiv n\xE5r betaling er \xE5pnet.";
+    } catch (err) {
+      abo.feil = err?.message ?? String(err);
+    }
+    await tegn(false);
+    return;
+  }
   if (skjema.dataset.skjema === "levert-eksternt") {
     const fil = skjema.querySelector("input[name=fil]")?.files?.[0];
     send.levert = { dato: f.dato, referanse: f.referanse };
@@ -4597,7 +4678,7 @@ async function tegn(tilTopp = true) {
       } else if (sti[2] === "signering") {
         const liste = await bruker.rpc("selskap_dokumenter", { selskap: o.id });
         const d = sti[3] ? await bruker.rpc("dokument_detalj", { dokument: sti[3] }) : null;
-        rot.innerHTML = d && d.selskap_id === o.id ? signerDokument({ meg, o, d, liste, feil: sign.feil, lenker: sign.lenker?.dokument === d.id ? sign.lenker.liste : null, base: `${location.origin}${location.pathname}` }) : signering({ meg, o, liste, ny: sign.ny.selskap === o.id ? sign.ny : {} });
+        rot.innerHTML = d && d.selskap_id === o.id ? signerDokument({ meg, o, d, liste, feil: sign.feil, lenker: sign.lenker?.dokument === d.id ? sign.lenker.liste : null, base: `${location.origin}${location.pathname}` }) : signering({ meg, o, liste, ny: sign.ny.selskap === o.id ? sign.ny : {}, base: `${location.origin}${location.pathname}` });
       } else if (sti[2] === "moter") rot.innerHTML = sti[3] === "styre" ? styremoteSide({
         meg,
         o,
@@ -4609,7 +4690,10 @@ async function tegn(tilTopp = true) {
         sorter: moteplan.sorter,
         idag: idag()
       }) : sti[3] === "eogf" ? eogfSide({ meg, o, ...denne(eo, o), tolker: tolkFor(o, "eogf") }) : moter({ meg, o, ...denne(gf, o), idag: idag(), tolker: tolkFor(o, "") });
-      else if (sti[2] === "dokumenter") rot.innerHTML = dokumenter({ meg, o, ...dok });
+      else if (sti[2] === "abonnement") {
+        rot.innerHTML = abonnement({ meg, o, a: await bruker.rpc("selskap_abonnement", { selskap: o.id }), ...abo });
+        abo.melding = null;
+      } else if (sti[2] === "dokumenter") rot.innerHTML = dokumenter({ meg, o, ...dok });
       else if (sti[2] === "frister") {
         const frister2 = await bruker.rpc("selskap_frister", { selskap: o.id });
         const ar = frister2.find((f) => f.type === "aksjonaerregisteroppgave" && !f.levert_tid);

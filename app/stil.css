@@ -248,3 +248,26 @@ h1, h2, h3 { overflow-wrap: break-word; }
   /* Tabeller med inntil tre kolonner brytes i stedet for å rulle sidelengs. */
   .t:not(:has(th:nth-child(4))) { min-width: 0 !important; } .t:not(:has(th:nth-child(4))) th, .t:not(:has(th:nth-child(4))) td { padding-left: 14px; padding-right: 14px; overflow-wrap: anywhere; }
 }
+
+/* ---------- Signeringslisten: hvem har signert, hvem gjenstår ---------- */
+.signliste { list-style: none; margin: 0; padding: 0; background: #FFFFFF; border-radius: 6px; }
+.signrad { padding: 18px 20px; border-top: 1px solid #E4E4DF; display: flex; flex-direction: column; gap: 12px; } .signrad:first-child { border-top: 0; }
+.signtopp { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; align-items: flex-start; }
+.signtittel { font-weight: 700; font-size: 18px; } .signstatus { text-align: right; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+.signatarer { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.signatar { display: flex; align-items: center; gap: 10px; border-radius: 99px; padding: 6px 14px 6px 6px; min-height: 44px; border: 1px solid #D2D2CC; background: #F4F4F1; }
+.signatar.signert { background: #E3F3EA; border-color: #9FD3B7; }
+.signmerke { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; background: #D2D2CC; color: #3C4047; flex: none; }
+.signatar.signert .signmerke { background: #1E7B55; color: #FFFFFF; }
+.signnavn { display: block; font-weight: 600; line-height: 1.2; } .signnar { display: block; font-size: 13px; color: #5A5E66; line-height: 1.2; }
+.signatar.signert .signnar { color: #17603F; }
+.purr { margin-left: 4px; font-weight: 700; padding: 6px 12px; border-radius: 99px; background: #FFFFFF; border: 1px solid #1A3A6B; color: #1A3A6B; text-decoration: none; } .purr:hover { background: #E9EEF5; }
+@media (max-width: 640px) { .signstatus { text-align: left; align-items: flex-start; } .signrad { padding: 16px 14px; } }
+
+/* ---------- Abonnement ---------- */
+.modulrad { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.modulkort { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+.modultopp { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; } .modultopp h3 { margin: 0; }
+.modulpris strong { font-size: 28px; letter-spacing: -0.02em; } .modulpris { margin: 0; }
+.valgrad { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; } .valgrad label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
