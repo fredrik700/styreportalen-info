@@ -17,6 +17,11 @@ var RPC = {
   selskap_tilganger: { sql: "select selskap_tilganger($1::uuid) as v", verdi: true, args: ["selskap"] },
   registrerte_byra: { sql: "select * from registrerte_byra()" },
   gi_fullmakt: { sql: "select gi_fullmakt($1::uuid, $2, $3::forslag_type[], $4::boolean, $5::date) as v", verdi: true, args: ["selskap", "orgnr", "omfang", "bare_forberede", "gyldig_til"] },
+  selskap_styremoter: { sql: "select selskap_styremoter($1::uuid) as v", verdi: true, args: ["selskap"] },
+  planlegg_styremote: { sql: "select planlegg_styremote($1::uuid, $2::date, $3, $4, $5) as v", verdi: true, args: ["selskap", "dato", "klokkeslett", "sted", "slag"] },
+  avlys_styremote: { sql: "select avlys_styremote($1::uuid) as v", verdi: true, args: ["mote"] },
+  legg_inn_innspill: { sql: "select legg_inn_innspill($1::uuid, $2) as v", verdi: true, args: ["mote", "tekst"] },
+  trekk_innspill: { sql: "select trekk_innspill($1::uuid) as v", verdi: true, args: ["innspill"] },
   selskap_invitasjoner: { sql: "select selskap_invitasjoner($1::uuid) as v", verdi: true, args: ["selskap"] },
   inviter: { sql: "select inviter($1::uuid, $2::uuid, $3, $4, $5) as v", verdi: true, args: ["selskap", "person", "navn", "epost", "mobil"] },
   trekk_invitasjon: { sql: "select trekk_invitasjon($1::uuid) as v", verdi: true, args: ["invitasjon"] },
@@ -296,6 +301,12 @@ async function leggInnArkivdata(db, { fjordlys }) {
   BRUKER.eva = U(6);
   await db.query("select aksje_overdragelse($1, 13, 15, $2::jsonb, $3, $4::jsonb)", [fjordlys, j(EVA), "2023-04-01", j({ vederlag: 45e3 })]);
   const eva = (await en("select knytt_innlogget($1, $2, $3) as id", [BRUKER.eva, EVA.navn, EVA.fodselsdato])).id;
+  if ((await en(`select to_regclass('public.styremote') as t`)).t) {
+    const ingrid = (await en("select id from person where auth_user_id = $1", [BRUKER.ingrid])).id, jonas = (await en("select id from person where auth_user_id = $1", [BRUKER.jonas])).id;
+    const mote = (await en(`insert into styremote (selskap_id, dato, klokkeslett, tid, sted, opprettet_av)
+      values ($1, current_date + 21, '10:00', motestart(current_date + 21, '10:00'), 'Selskapets kontor, Bod\xF8', $2) returning id`, [fjordlys, ingrid])).id;
+    await db.query(`insert into moteinnspill (mote_id, person_id, tekst) values ($1, $2, 'Tilbud p\xE5 nytt tak p\xE5 Storgata 12')`, [mote, jonas]);
+  }
   await db.query(`insert into privat.aksjonaer_fnr (aksjonaer_id, kryptert) select a.id, '\\x00' from aksjonaer a where a.person_id is not null and a.person_id = $1 on conflict do nothing`, [eva]);
   await db.query(`update aksjonaer set adresse = 'Strandveien 4', postnr = '8800', poststed = 'Sandnessj\xF8en' where selskap_id = $1 and person_id = $2`, [fjordlys, eva]);
   await db.query("select lag_aksjonaeroppgave($1, 2026)", [fjordlys]);
@@ -600,6 +611,29 @@ function ekstraordinaerGeneralforsamling({ selskap: selskap2 = {}, roller = [], 
     innkalling: { tekst: innkalling.join("\n"), mangler: unike(i.mangler) },
     protokoll: { tekst: protokoll.join("\n"), mangler: unike(p.mangler) }
   };
+}
+var tirsdag = (aar, mnd, nr) => {
+  const forste = new Date(Date.UTC(aar, mnd - 1, 1));
+  const dag = 1 + (2 - forste.getUTCDay() + 7) % 7 + (nr - 1) * 7;
+  return `${aar}-${String(mnd).padStart(2, "0")}-${String(dag).padStart(2, "0")}`;
+};
+function forslagArsplan({ aar, antallEiere }) {
+  const styre = (dato3, tema, kvartal) => ({ slag: "styremote", dato: dato3, klokkeslett: "10.00", tema, kvartal });
+  const gf2 = { slag: "generalforsamling", dato: tirsdag(aar, 6, 2), klokkeslett: "10.00", tema: "Ordin\xE6r generalforsamling: \xE5rsregnskap og valg", kvartal: 2 };
+  const forGf = styre(tirsdag(aar, 5, 2), "\xC5rsregnskap og innkalling til generalforsamling", 2);
+  if (antallEiere === 1) return [forGf, gf2];
+  return [
+    styre(tirsdag(aar, 3, 2), "Forel\xF8pig \xE5rsresultat og plan for \xE5ret", 1),
+    forGf,
+    gf2,
+    styre(tirsdag(aar, 9, 2), "Status etter f\xF8rste halv\xE5r", 3),
+    styre(tirsdag(aar, 12, 1), "Budsjett og m\xF8teplan for neste \xE5r", 4)
+  ];
+}
+function apneForslag({ aar, antallEiere, moter: moter2 = [], idag: idag2 }) {
+  const kvartal = (d) => Math.ceil(Number(String(d).slice(5, 7)) / 3);
+  const iAar = moter2.filter((m) => String(m.dato).startsWith(String(aar)));
+  return forslagArsplan({ aar, antallEiere }).filter((f) => f.dato > idag2 && !iAar.some((m) => m.slag === f.slag && (f.slag === "generalforsamling" || kvartal(m.dato) === f.kvartal)));
 }
 
 // app/src/visning.js
@@ -1153,14 +1187,69 @@ ${utkast("Utkast til innkalling", res.innkalling)}
 ${utkast("Utkast til protokoll", res.protokoll, kanLagre ? lagreSkjema(kilde, res.protokoll, true) : `<p class="dempet fot">${e(ikkeLagreTekst)}</p>`)}`;
 var sakfelt = (v, hjelp) => `<label class="felt"><span>Saker, \xE9n per linje. Skriv vedtaket etter kolon.</span><textarea name="saker" rows="5" placeholder="${e(hjelp)}">${v("saker")}</textarea></label>`;
 var enstemmigFelt = (felt) => `<label class="felt"><span>Var vedtakene enstemmige?</span><select name="enstemmig"><option value="nei">Ikke avklart</option><option value="ja"${felt.enstemmig === "ja" ? " selected" : ""}>Ja</option></select></label>`;
-function styremoteSide({ meg: meg2, o, felt = {}, res = null, tolker = {} }) {
+var eventueltLinjer = (mote) => mote.innspill.map((i) => `Eventuelt \u2013 ${i.tekst.replace(/\s*:\s*/g, " \u2013 ")} (meldt av ${i.fra}):`);
+var ARSMND = ["Januar", "Februar", "Mars", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Desember"];
+var MOTESLAG = { styremote: "Styrem\xF8te", generalforsamling: "Generalforsamling" };
+var kl = (k) => String(k).replace(":", ".");
+function arskalender(plan, idag2) {
+  const aar = Number(String(idag2).slice(0, 4));
+  const moter2 = plan.moter.filter((m) => String(m.dato).startsWith(String(aar)));
+  const forslag = apneForslag({ aar, antallEiere: plan.antall_eiere, moter: plan.moter, idag: idag2 });
+  const iMnd = (liste, n) => liste.filter((x) => Number(String(x.dato).slice(5, 7)) === n).sort((a, b) => String(a.dato).localeCompare(String(b.dato)));
+  const dag = (d) => `${Number(String(d).slice(8, 10))}.`;
+  const grunn = plan.antall_eiere === 1 ? "Selskapet har \xE9n eier. Forslaget er ett styrem\xF8te og ordin\xE6r generalforsamling i \xE5ret." : plan.antall_eiere > 1 ? `Selskapet har ${plan.antall_eiere} eiere. Forslaget er fire styrem\xF8ter, ett per kvartal og ingen i juli og august, og ordin\xE6r generalforsamling i juni med styrem\xF8te i forkant.` : "Aksjeeierboken er ikke f\xF8rt. Forslaget forutsetter flere eiere: fire styrem\xF8ter og ordin\xE6r generalforsamling.";
+  return `<section><h2>M\xF8tekalender ${aar}</h2>
+<p class="dempet">${e(grunn)} Ordin\xE6r generalforsamling m\xE5 holdes innen 30. juni.</p>
+<ol class="arskal" aria-label="M\xF8tekalender ${aar}">${ARSMND.map((navn, i) => {
+    const n = i + 1, m = iMnd(moter2, n), f = iMnd(forslag, n), naa = Number(String(idag2).slice(5, 7)) === n;
+    return `<li class="arsmnd${naa ? " naa" : ""}${n === 7 || n === 8 ? " ferie" : ""}"><div class="arsmnd-navn">${navn}${naa ? ' <span class="skjult">(denne m\xE5neden)</span>' : ""}</div>
+${m.map((x) => `<div class="arsmote ${x.slag === "generalforsamling" ? "gf" : "styre"}${x.kommende ? "" : " holdt"}"><strong>${dag(x.dato)}</strong> ${e(MOTESLAG[x.slag])}<span class="dempet"> kl. ${e(kl(x.klokkeslett))}</span></div>`).join("")}
+${f.map((x) => `<div class="arsmote forslag ${x.slag === "generalforsamling" ? "gf" : "styre"}"><strong>${dag(x.dato)}</strong> ${e(MOTESLAG[x.slag])}<span class="dempet"> forslag</span></div>`).join("")}
+${n === 6 ? `<div class="arsfrist">Frist for generalforsamling 30.</div>` : ""}${n === 7 ? `<div class="dempet arsferie">Sommerferie</div>` : ""}</li>`;
+  }).join("")}</ol>
+<p class="arsforklaring"><span class="arsmote styre">Styrem\xF8te</span><span class="arsmote gf">Generalforsamling</span><span class="arsmote forslag styre">Forslag, ikke satt opp</span></p>
+${forslag.length ? `<div class="kort rull"><table class="t" style="min-width: 720px">
+<thead><tr><th scope="col" style="width: 24%">Forslag</th><th scope="col" style="width: 20%">M\xF8te</th><th scope="col" style="width: 40%">Hovedsak</th><th scope="col" style="width: 16%"><span class="skjult">Handling</span></th></tr></thead>
+<tbody>${forslag.map((x) => `<tr><th scope="row">${e(dato(x.dato))}<div class="dempet">tirsdag kl. ${e(x.klokkeslett)}</div></th><td>${e(MOTESLAG[x.slag])}</td><td>${e(x.tema)}</td><td>${plan.kan_planlegge ? `<button type="button" class="knapp sekundar" data-sett-opp="${e(x.slag)}|${e(x.dato)}|${e(x.klokkeslett)}">Sett opp</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
+${plan.kan_planlegge ? `<p><button type="button" class="knapp primar" data-sett-opp-alle="${e(forslag.map((x) => `${x.slag}|${x.dato}|${x.klokkeslett}`).join(","))}">Sett opp alle ${forslag.length} forslagene</button> <span class="dempet">Dato og sted kan du endre ved \xE5 avlyse og sette opp p\xE5 nytt.</span></p>` : `<p class="dempet fot">Styreleder eller daglig leder setter opp m\xF8tene.</p>`}` : `<p class="dempet fot">Alle m\xF8tene i forslaget for ${aar} er satt opp eller passert.</p>`}
+</section>`;
+}
+function tidligereStyremoter(o, arkiv2, sorter = "nyeste") {
+  if (!arkiv2) return "";
+  const dok2 = arkiv2.dokumenter.filter((d) => d.organ === "styre").sort((a, b) => (sorter === "eldste" ? 1 : -1) * String(a.dato).localeCompare(String(b.dato)));
+  const ar = [...new Set(dok2.map((d) => String(d.dato).slice(0, 4)))];
+  const base = `#/selskap/${e(o.id)}`;
+  return `<section><h2>Tidligere styrem\xF8ter</h2>
+${dok2.length ? `<nav class="filter" aria-label="Rekkef\xF8lge">${[["nyeste", "Nyeste f\xF8rst"], ["eldste", "Eldste f\xF8rst"]].map(([id, navn]) => `<button type="button" class="filterknapp" data-sorter-moter="${id}" aria-pressed="${id === sorter}">${navn}</button>`).join("")}<a class="filterlenke" href="${base}/arkiv/styre">\xC5pne i arkivet</a></nav>
+${ar.map((aar) => `<h3>${e(aar)}</h3><div class="kort"><ul class="tidslinje">${dok2.filter((d) => String(d.dato).startsWith(aar)).map((d) => `<li>
+<div class="tidslinje-dato">${e(dato(d.dato, false))}</div>
+<div class="tidslinje-tekst"><a href="${base}/arkiv/dok/${e(d.id)}">${e(d.tittel)}</a><div class="dempet">${e(arkivStatus(d))}</div></div>
+<div class="tidslinje-merke">${d.kilde === "opplastet" ? chip("Lastet opp", "noytral") : chip(...DOKSTATUS[d.status])}</div></li>`).join("")}</ul></div>`).join("")}` : `<div class="kort tomt"><p>Ingen styreprotokoller ligger i arkivet enn\xE5.</p><p class="dempet">Protokoller du lager under, havner her. Eldre protokoller kan lastes opp i <a href="${base}/arkiv/styre">arkivet</a>.</p></div>`}</section>`;
+}
+function kommendeMoter(plan, feil) {
+  if (!plan) return "";
+  const kort2 = (m) => `<article class="kort motekort"><div class="motehode"><div><h3>${m.slag === "generalforsamling" ? "Generalforsamling " : ""}${e(dato(m.dato))} kl. ${e(kl(m.klokkeslett))}</h3><p class="dempet">${e(m.sted ?? "Sted er ikke satt")}</p></div>
+<div class="moteknapper">${m.slag === "styremote" ? `<button type="button" class="knapp sekundar" data-bruk-mote="${e(m.id)}">Bruk i innkalling og protokoll</button>` : ""}${plan.kan_planlegge && m.kan_avlyses ? `<button type="button" class="lenkeknapp" data-avlys-mote="${e(m.id)}">Avlys</button>` : ""}</div></div>
+${m.slag !== "styremote" ? "" : `<h4>Eventuelt</h4>
+${m.innspill.length ? `<ul class="innspill">${m.innspill.map((i) => `<li><div>${e(i.tekst)}</div><div class="dempet">${e(i.fra)}, ${e(dato(String(i.opprettet).slice(0, 10)))}${i.mitt && m.apent ? ` <button type="button" class="lenkeknapp" data-trekk-innspill="${e(i.id)}">Trekk</button>` : ""}</div></li>`).join("")}</ul>` : `<p class="dempet">Ingen har meldt saker enn\xE5.</p>`}
+${m.apent ? `<form class="invrad" data-skjema="innspill"><input type="hidden" name="mote" value="${e(m.id)}"><label><span class="skjult">Sak til Eventuelt</span><input name="tekst" required maxlength="1000" autocomplete="off" placeholder="Meld en sak til Eventuelt"></label><button class="knapp sekundar" type="submit">Meld inn</button></form>
+<p class="dempet fot">Alle i styret og daglig leder kan melde saker helt fram til m\xF8tet starter.</p>` : `<p class="dempet fot">M\xF8tet har startet. Innspill kan ikke meldes inn lenger.</p>`}`}</article>`;
+  const kommende = plan.moter.filter((m) => m.kommende), holdt = plan.moter.filter((m) => !m.kommende && m.slag === "styremote").slice(-2);
+  return `<section><h2>Kommende m\xF8ter</h2>
+${feil ? `<p class="alvor" role="alert">${e(feil)}</p>` : ""}
+${kommende.length ? kommende.map(kort2).join("") : `<div class="kort tomt"><p>Ingen m\xF8ter er satt opp. Bruk forslagene i kalenderen over, eller sett opp et m\xF8te selv.</p></div>`}
+${plan.kan_planlegge ? `<details class="kort"><summary>Sett opp et m\xF8te med egen dato</summary><form class="skjema" data-skjema="planlegg-mote" style="max-width: 560px"><label class="felt"><span>M\xF8te</span><select name="slag"><option value="styremote">Styrem\xF8te</option><option value="generalforsamling">Generalforsamling</option></select></label><div class="feltrad"><label class="felt"><span>M\xF8tedato</span><input name="dato" type="date" required></label><label class="felt smalt"><span>Klokkeslett</span><input name="klokkeslett" required placeholder="10.00" autocomplete="off"></label></div><label class="felt"><span>M\xF8tested</span><input name="sted" autocomplete="off"></label><button class="knapp sekundar" type="submit">Sett opp m\xF8tet</button></form></details>` : `<p class="dempet fot">Styreleder eller daglig leder setter opp m\xF8tene.</p>`}
+${holdt.length ? `<h3>Nylig avholdt</h3>${holdt.map(kort2).join("")}` : ""}</section>`;
+}
+function styremoteSide({ meg: meg2, o, felt = {}, res = null, tolker = {}, plan = null, planFeil = null, arkiv: arkiv2 = null, sorter = "nyeste", idag: idag2 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) }) {
   const v = (k, standard = "") => e(felt[k] ?? standard);
   const styreleder = (o.roller ?? []).find((r) => r.type === "styreleder")?.navn ?? "";
   return `${testbanner()}${toppMeny(meg2, mitt(o), "M\xF8ter og protokoller")}<main class="innhold">
 <div class="tittelrad"><div><h1>Styrem\xF8te</h1><p class="dempet">${e(o.navn)}. Portalen skriver innkalling og protokoll fra styret i Br\xF8nn\xF8ysund og det du fyller inn.</p></div></div>
 ${motefaner(o, "styre")}
-${tolkerflate(o, tolker)}${tolkMerke(tolker)}
-<section><form class="skjema kort" data-skjema="styremote"><fieldset><legend>M\xF8tet</legend>
+${plan ? arskalender(plan, idag2) : ""}${kommendeMoter(plan, planFeil)}
+${plan ? tidligereStyremoter(o, arkiv2, sorter) : ""}${tolkerflate(o, tolker)}${tolkMerke(tolker)}
+<section id="moteskjema"><h2>Innkalling og protokoll</h2><form class="skjema kort" data-skjema="styremote"><fieldset><legend>M\xF8tet</legend>
 <div class="feltrad"><label class="felt smalt"><span>M\xF8te nr.</span><input name="nummer" inputmode="numeric" value="${v("nummer")}" autocomplete="off"></label><label class="felt"><span>M\xF8tedato</span><input name="dato" type="date" value="${v("dato")}"></label><label class="felt smalt"><span>Klokkeslett</span><input name="klokkeslett" value="${v("klokkeslett")}" placeholder="10.00" autocomplete="off"></label></div>
 <label class="felt"><span>M\xF8tested</span><input name="sted" value="${v("sted")}" autocomplete="off"></label>
 <div class="feltrad"><label class="felt"><span>M\xF8teleder</span><input name="moteleder" value="${v("moteleder", styreleder)}" autocomplete="off"></label><label class="felt"><span>Dato innkallingen sendes</span><input name="innkalt_dato" type="date" value="${v("innkalt_dato")}"></label></div>
@@ -2033,7 +2122,7 @@ async function docxTilTekst(bytes, pakkUt2) {
   for (let n = 0; n < antall && p + 46 <= b.length; n++) {
     if (v.getUint32(p, true) !== 33639248) break;
     const metode = v.getUint16(p + 10, true), pakket = v.getUint32(p + 20, true), upakket = v.getUint32(p + 24, true);
-    const [nl, el, kl] = [v.getUint16(p + 28, true), v.getUint16(p + 30, true), v.getUint16(p + 32, true)];
+    const [nl, el, kl2] = [v.getUint16(p + 28, true), v.getUint16(p + 30, true), v.getUint16(p + 32, true)];
     const navn = new TextDecoder().decode(b.subarray(p + 46, p + 46 + nl));
     if (navn === "word/document.xml") {
       if (upakket > 20 * 1024 * 1024) throw new Error("Word-dokumentet er for stort.");
@@ -2045,7 +2134,7 @@ async function docxTilTekst(bytes, pakkUt2) {
       })());
       return xml.replace(/<w:tab\b[^>]*\/>/g, "	").replace(/<w:br\b[^>]*\/>/g, "\n").replace(/<\/w:p>/g, "\n").replace(/<\/w:tc>/g, "	").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&amp;/g, "&").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     }
-    p += 46 + nl + el + kl;
+    p += 46 + nl + el + kl2;
   }
   throw new Error("Fant ingen tekst i Word-dokumentet.");
 }
@@ -3283,6 +3372,9 @@ begin
 end $$;
 `;
 
+// supabase/migrations/0020_styremoter.sql
+var styremoter_default = "-- Styrbord: m\xF8tekalender for styret (styrem\xF8ter og generalforsamling), og innspill til \xABEventuelt\xBB\n-- fra styremedlemmene helt fram til styrem\xF8tet starter.\n-- Bare styret og daglig leder ser m\xF8tene og innspillene. Regnskapsbyr\xE5 og aksjon\xE6rer gj\xF8r det ikke.\n\ncreate table styremote (\n  id uuid primary key default gen_random_uuid(),\n  selskap_id uuid not null references selskap on delete cascade,\n  slag text not null default 'styremote' check (slag in ('styremote', 'generalforsamling')),\n  dato date not null,\n  klokkeslett text not null check (klokkeslett ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),\n  tid timestamptz not null,                   -- m\xF8testart, norsk tid\n  sted text,\n  status text not null default 'planlagt' check (status in ('planlagt', 'avlyst')),\n  opprettet_av uuid not null references person,\n  opprettet timestamptz not null default now()\n);\ncreate index on styremote (selskap_id, tid);\n\ncreate table moteinnspill (\n  id uuid primary key default gen_random_uuid(),\n  mote_id uuid not null references styremote on delete cascade,\n  person_id uuid not null references person,\n  tekst text not null check (length(tekst) between 1 and 1000),\n  opprettet timestamptz not null default now()\n);\ncreate index on moteinnspill (mote_id);\n\n-- Radniv\xE5sikkerhet uten regler: tabellene n\xE5s bare gjennom funksjonene under.\nalter table styremote enable row level security;\nalter table moteinnspill enable row level security;\nrevoke all on styremote, moteinnspill from public;\ndo $$ begin\n  if exists (select 1 from pg_roles where rolname = 'anon') then revoke all on styremote, moteinnspill from anon; end if;\n  if exists (select 1 from pg_roles where rolname = 'authenticated') then revoke all on styremote, moteinnspill from authenticated; end if;\nend $$;\n\ncreate function motestart(p_dato date, p_klokkeslett text) returns timestamptz\nlanguage sql stable as $$ select (p_dato + p_klokkeslett::time) at time zone 'Europe/Oslo' $$;\n\n-- Styreleder eller daglig leder setter opp m\xF8tet.\ncreate function planlegg_styremote(p_selskap uuid, p_dato date, p_klokkeslett text, p_sted text, p_slag text default 'styremote') returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare v_kl text := replace(btrim(coalesce(p_klokkeslett, '')), '.', ':'); v_sted text := nullif(btrim(regexp_replace(coalesce(p_sted, ''), '\\s+', ' ', 'g')), ''); v_id uuid;\nbegin\n  if min_person_id() is null or not er_admin(p_selskap) then raise exception 'Bare styreleder og daglig leder kan sette opp m\xF8ter'; end if;\n  if coalesce(p_slag, '') not in ('styremote', 'generalforsamling') then raise exception 'Ukjent m\xF8teslag'; end if;\n  if (select count(*) from styremote where selskap_id = p_selskap and status = 'planlagt' and tid > now()) >= 40 then raise exception 'Selskapet har for mange planlagte m\xF8ter'; end if;\n  if p_dato is null then raise exception 'Velg m\xF8tedato'; end if;\n  if v_kl ~ '^[0-9]:' then v_kl := '0' || v_kl; end if;\n  if v_kl !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then raise exception 'Skriv klokkeslett som 10.00'; end if;\n  if motestart(p_dato, v_kl) <= now() then raise exception 'M\xF8tet m\xE5 v\xE6re fram i tid'; end if;\n  if length(coalesce(v_sted, '')) > 200 then raise exception 'M\xF8testedet er for langt'; end if;\n  insert into styremote (selskap_id, slag, dato, klokkeslett, tid, sted, opprettet_av)\n  values (p_selskap, p_slag, p_dato, v_kl, motestart(p_dato, v_kl), v_sted, min_person_id()) returning id into v_id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (p_selskap, min_person_id(), 'styremote_planlagt', jsonb_build_object('mote', v_id, 'slag', p_slag, 'dato', p_dato));\n  return v_id;\nend $$;\n\ncreate function avlys_styremote(p_mote uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare m styremote;\nbegin\n  select * into m from styremote where id = p_mote for update;\n  if m.id is null or min_person_id() is null or not er_admin(m.selskap_id) then raise exception 'Bare styreleder og daglig leder kan avlyse m\xF8ter'; end if;\n  if m.status <> 'planlagt' or m.tid <= now() then raise exception 'M\xF8tet kan ikke avlyses'; end if;\n  update styremote set status = 'avlyst' where id = m.id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (m.selskap_id, min_person_id(), 'styremote_avlyst', jsonb_build_object('mote', m.id));\nend $$;\n\n-- Innspill til \xABEventuelt\xBB. \xC5pent for styret og daglig leder til m\xF8tet starter.\ncreate function legg_inn_innspill(p_mote uuid, p_tekst text) returns uuid\nlanguage plpgsql security definer set search_path = public as $$\ndeclare m styremote; v_tekst text := btrim(regexp_replace(coalesce(p_tekst, ''), '\\s+', ' ', 'g')); v_id uuid;\nbegin\n  select * into m from styremote where id = p_mote;\n  if m.id is null or min_person_id() is null or not i_styret(m.selskap_id) then raise exception 'Bare styret kan melde saker til styrem\xF8tet'; end if;\n  if m.slag <> 'styremote' then raise exception 'Saker til Eventuelt meldes bare til styrem\xF8ter'; end if;\n  if m.status <> 'planlagt' then raise exception 'M\xF8tet er avlyst'; end if;\n  if m.tid <= now() then raise exception 'M\xF8tet har startet. Innspill kan ikke meldes inn lenger.'; end if;\n  if v_tekst = '' then raise exception 'Skriv hva saken gjelder'; end if;\n  if length(v_tekst) > 1000 then raise exception 'Innspillet er for langt (h\xF8yst 1000 tegn)'; end if;\n  if (select count(*) from moteinnspill where mote_id = m.id) >= 50 then raise exception 'M\xF8tet har for mange innspill'; end if;\n  insert into moteinnspill (mote_id, person_id, tekst) values (m.id, min_person_id(), v_tekst) returning id into v_id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (m.selskap_id, min_person_id(), 'moteinnspill_meldt', jsonb_build_object('mote', m.id, 'innspill', v_id));\n  return v_id;\nend $$;\n\n-- Den som meldte saken, kan trekke den til m\xF8tet starter.\ncreate function trekk_innspill(p_innspill uuid) returns void\nlanguage plpgsql security definer set search_path = public as $$\ndeclare i moteinnspill; m styremote;\nbegin\n  select * into i from moteinnspill where id = p_innspill;\n  select * into m from styremote where id = i.mote_id;\n  if i.id is null or min_person_id() is null or i.person_id <> min_person_id() or not i_styret(m.selskap_id) then raise exception 'Du kan bare trekke dine egne innspill'; end if;\n  if m.tid <= now() then raise exception 'M\xF8tet har startet. Innspillet kan ikke trekkes.'; end if;\n  delete from moteinnspill where id = i.id;\n  insert into logg (selskap_id, person_id, handling, detaljer) values (m.selskap_id, min_person_id(), 'moteinnspill_trukket', jsonb_build_object('mote', m.id, 'innspill', i.id));\nend $$;\n\n-- M\xF8tene fra og med 1. januar i \xE5r, med innspillene, og hvor mange eiere selskapet har (styrer forslaget til \xE5rsplan).\ncreate function selskap_styremoter(p_selskap uuid) returns jsonb\nlanguage sql stable security definer set search_path = public as $$\n  select case when min_person_id() is null or not i_styret(p_selskap) then null else jsonb_build_object(\n    'kan_planlegge', er_admin(p_selskap),\n    'antall_eiere', (select count(distinct a.id) from aksjonaer a join aksjepost p on p.aksjonaer_id = a.id and p.avhendet is null where a.selskap_id = p_selskap),\n    'moter', coalesce((select jsonb_agg(jsonb_build_object(\n        'id', m.id, 'slag', m.slag, 'dato', m.dato, 'klokkeslett', m.klokkeslett, 'sted', m.sted, 'status', m.status,\n        'kommende', m.tid > now(), 'apent', m.slag = 'styremote' and m.tid > now(), 'kan_avlyses', m.tid > now(),\n        'innspill', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, 'tekst', i.tekst, 'fra', pe.navn, 'opprettet', i.opprettet,\n              'mitt', i.person_id = min_person_id()) order by i.opprettet)\n            from moteinnspill i join person pe on pe.id = i.person_id where i.mote_id = m.id), '[]')) order by m.tid)\n      from styremote m where m.selskap_id = p_selskap and m.status = 'planlagt' and m.dato >= date_trunc('year', current_date)::date), '[]')) end\n$$;\n\ndo $$\ndeclare f text;\nbegin\n  foreach f in array array['planlegg_styremote(uuid, date, text, text, text)', 'avlys_styremote(uuid)', 'legg_inn_innspill(uuid, text)',\n                           'trekk_innspill(uuid)', 'selskap_styremoter(uuid)'] loop\n    execute format('revoke execute on function %s from public', f);\n    if exists (select 1 from pg_roles where rolname = 'anon') then execute format('revoke execute on function %s from anon', f); end if;\n    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute format('grant execute on function %s to authenticated', f); end if;\n  end loop;\nend $$;\n";
+
 // test/fikstur/931347837-enhet.json
 var enhet_default = {
   organisasjonsnummer: "931347837",
@@ -3352,6 +3444,7 @@ var dok = { felt: {}, sjekk: null, protokoll: null };
 var gf = { felt: {}, res: null };
 var sm = { felt: {}, res: null };
 var eo = { felt: {}, res: null };
+var moteplan = { feil: null, sorter: "nyeste" };
 var tolkFor = (o, fane) => tolk3.selskap !== o.id ? {} : tolk3.fra && tolk3.fane !== fane ? {} : tolk3;
 var opp = {};
 var tolk3 = {};
@@ -3431,6 +3524,7 @@ async function start() {
       tilgang.invFeil = null;
       tilgang.ny = null;
       sign.feil = null;
+      moteplan.feil = null;
       leggTil.feil = leggTil.melding = null;
       tegn();
     });
@@ -3449,7 +3543,7 @@ async function start() {
   const gistUrl = new URL(URL.createObjectURL(await (await fetch(new URL("btree-gist-tgz.wasm", pgUrl))).blob()));
   const btree_gist = { name: "btree_gist", setup: async () => ({ bundlePath: gistUrl }) };
   const db = new PGlite({ fsBundle, extensions: { btree_gist } });
-  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default]);
+  await settOpp(db, [grunnmodell_default, status_sperre_default, brreg_default, aksjeeierbok_default, visninger_default, frist_type_default, fristvakt_default, byra_default, bok_og_bekreft_default, sikkerhet_default, foring_i_appen_default, tilgang_i_appen_default, signering_default, arkiv_default, konsernkart_default, opplasting_default, fodselsnummer_default, etter_gjennomgang_default, invitasjon_default, styremoter_default]);
   await leggInnArkivdata(db, await leggInnTestdata(db, { noraqEnhet: tolkEnhet(enhet_default), noraqRoller: tolkRoller(roller_default) }));
   app = lagApp(db);
   if (bankidPa() && location.hash.startsWith("#/bankid")) await tilbakeFraBankid();
@@ -3462,6 +3556,7 @@ async function start() {
     tilgang.invFeil = null;
     tilgang.ny = null;
     sign.feil = null;
+    moteplan.feil = null;
     tegn();
   });
   rot.addEventListener("click", klikk);
@@ -3497,6 +3592,49 @@ async function klikk(ev) {
     Object.assign(byra, { filter: "alle", valgt: [], resultat: null });
     location.hash = "#/";
     await tegn();
+    return;
+  }
+  const so = ev.target.closest("[data-sorter-moter]");
+  if (so) {
+    moteplan.sorter = so.dataset.sorterMoter === "eldste" ? "eldste" : "nyeste";
+    await tegn(false);
+    return;
+  }
+  const opp1 = ev.target.closest("[data-sett-opp], [data-sett-opp-alle]");
+  if (opp1) {
+    const selskap2 = location.hash.split("/")[2];
+    try {
+      for (const x of (opp1.dataset.settOpp ?? opp1.dataset.settOppAlle).split(",")) {
+        const [slag, dato3, klokkeslett] = x.split("|");
+        await app.som(uid).rpc("planlegg_styremote", { selskap: selskap2, dato: dato3, klokkeslett, sted: null, slag });
+      }
+      moteplan.feil = null;
+    } catch (err) {
+      moteplan.feil = String(err?.message ?? err);
+    }
+    await tegn(false);
+    return;
+  }
+  const mk = ev.target.closest("[data-trekk-innspill], [data-avlys-mote], [data-bruk-mote]");
+  if (mk) {
+    const selskap2 = location.hash.split("/")[2];
+    try {
+      if (mk.dataset.trekkInnspill) await app.som(uid).rpc("trekk_innspill", { innspill: mk.dataset.trekkInnspill });
+      else if (mk.dataset.avlysMote) await app.som(uid).rpc("avlys_styremote", { mote: mk.dataset.avlysMote });
+      else {
+        const plan = await app.som(uid).rpc("selskap_styremoter", { selskap: selskap2 });
+        const m = plan?.moter.find((x) => x.id === mk.dataset.brukMote);
+        if (m) {
+          const andre = String(sm.selskap === selskap2 ? sm.felt.saker ?? "" : "").split("\n").filter((l) => l.trim() && !l.startsWith("Eventuelt \u2013 "));
+          Object.assign(sm, { selskap: selskap2, res: null, felt: { ...sm.selskap === selskap2 ? sm.felt : {}, dato: m.dato, klokkeslett: m.klokkeslett.replace(":", "."), sted: m.sted ?? "", saker: [...andre, ...eventueltLinjer(m)].join("\n") } });
+        }
+      }
+      moteplan.feil = null;
+    } catch (err) {
+      moteplan.feil = String(err?.message ?? err);
+    }
+    await tegn(false);
+    if (mk.dataset.brukMote) document.getElementById("moteskjema")?.scrollIntoView({ block: "start" });
     return;
   }
   const ti = ev.target.closest("[data-trekk-invitasjon]");
@@ -3722,6 +3860,17 @@ async function sendSkjema(ev) {
   tilgang.feil = null;
   tilgang.invFeil = null;
   tilgang.ny = null;
+  if (skjema.dataset.skjema === "planlegg-mote" || skjema.dataset.skjema === "innspill") {
+    try {
+      if (skjema.dataset.skjema === "innspill") await bruker.rpc("legg_inn_innspill", { mote: f.mote, tekst: f.tekst });
+      else await bruker.rpc("planlegg_styremote", { selskap: selskap2, dato: f.dato || null, klokkeslett: f.klokkeslett, sted: f.sted, slag: f.slag || "styremote" });
+      moteplan.feil = null;
+    } catch (err) {
+      moteplan.feil = String(err?.message ?? err);
+    }
+    await tegn(false);
+    return;
+  }
   if (skjema.dataset.skjema === "inviter") {
     try {
       tilgang.ny = await bruker.rpc("inviter", { selskap: selskap2, ...kontaktFraSkjema(f) });
@@ -3917,7 +4066,17 @@ async function tegn(tilTopp = true) {
         const liste = await bruker.rpc("selskap_dokumenter", { selskap: o.id });
         const d = sti[3] ? await bruker.rpc("dokument_detalj", { dokument: sti[3] }) : null;
         rot.innerHTML = d && d.selskap_id === o.id ? signerDokument({ meg, o, d, liste, ...sign }) : signering({ meg, o, liste });
-      } else if (sti[2] === "moter") rot.innerHTML = sti[3] === "styre" ? styremoteSide({ meg, o, ...denne(sm, o), tolker: tolkFor(o, "styre") }) : sti[3] === "eogf" ? eogfSide({ meg, o, ...denne(eo, o), tolker: tolkFor(o, "eogf") }) : moter({ meg, o, ...denne(gf, o), idag: idag(), tolker: tolkFor(o, "") });
+      } else if (sti[2] === "moter") rot.innerHTML = sti[3] === "styre" ? styremoteSide({
+        meg,
+        o,
+        ...denne(sm, o),
+        tolker: tolkFor(o, "styre"),
+        plan: o.i_styret ? await bruker.rpc("selskap_styremoter", { selskap: o.id }) : null,
+        planFeil: moteplan.feil,
+        arkiv: o.i_styret ? await bruker.rpc("selskap_arkiv", { selskap: o.id }) : null,
+        sorter: moteplan.sorter,
+        idag: idag()
+      }) : sti[3] === "eogf" ? eogfSide({ meg, o, ...denne(eo, o), tolker: tolkFor(o, "eogf") }) : moter({ meg, o, ...denne(gf, o), idag: idag(), tolker: tolkFor(o, "") });
       else if (sti[2] === "dokumenter") rot.innerHTML = dokumenter({ meg, o, ...dok });
       else if (sti[2] === "frister") {
         const frister2 = await bruker.rpc("selskap_frister", { selskap: o.id });
